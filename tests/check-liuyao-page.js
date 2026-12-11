@@ -2,8 +2,13 @@ const assert=require('assert');
 const fs=require('fs');
 {const readFileSync=fs.readFileSync;fs.readFileSync=function(){const out=readFileSync.apply(fs,arguments);return typeof out==='string'?out.replace(/\r\n/g,'\n'):out}} // 兼容 CRLF 检出
 
-const engine=require('./liuyao-engine.js');
-const deepseekClient=require('./deepseek-client.js');
+const engine=require('../liuyao-engine.js');
+const vm=require('node:vm');
+const baselineCode=require('node:child_process').execFileSync('git',['show','2401191:liuyao-engine.js'],{encoding:'utf8'});
+const frozenSandbox={module:{exports:{}}};
+vm.runInNewContext(baselineCode,frozenSandbox,{filename:'2401191:liuyao-engine.js'});
+const frozenEngine=frozenSandbox.module.exports;
+const deepseekClient=require('../deepseek-client.js');
 
 const monthGZ='丙寅';
 const dayGZ='甲子';
@@ -78,6 +83,7 @@ for(let value=0;value<4096;value++){
   const lines=[];
   for(let i=0;i<6;i++){lines.push([6,7,8,9][n%4]);n=Math.floor(n/4)}
   const plate=engine.buildPlate({lines,monthGZ,dayGZ});
+  assert.strictEqual(JSON.stringify(plate),JSON.stringify(frozenEngine.buildPlate({lines,monthGZ,dayGZ})),'2401191 装卦快照有差异：'+lines.join(''));
   assert.strictEqual(plate.lines.length,6);
   assert.ok(plate.primary&&plate.changed&&plate.palace);
   assert.deepStrictEqual(plate.input.lines,lines);
@@ -241,23 +247,117 @@ assert.strictEqual(engine.validateAiInterpretation({answer:'一个卦只能问�
 assert.strictEqual(engine.validateAiInterpretation({answer:validAnswer+'\n二爻官鬼甲寅。[L02]',kernel:validatorKernel,plate:validatorPlate}).valid,false,'六亲与所引证据不符必须拒绝');
 assert.strictEqual(engine.validateAiInterpretation({answer:validAnswer+'\n二爻妻财乙卯。[L02]',kernel:validatorKernel,plate:validatorPlate}).valid,false,'干支与所引证据不符必须拒绝');
 assert.strictEqual(engine.validateAiInterpretation({answer:validAnswer+'\n二爻妻财甲寅月破。[L02]',kernel:validatorKernel,plate:validatorPlate}).valid,false,'关系状态与所引证据不符必须拒绝');
-assert.strictEqual(engine.validateAiInterpretation({answer:validAnswer+'\n二爻妻财甲寅为静爻。',kernel:validatorKernel,plate:validatorPlate}).valid,false,'含盘面事实的段落必须自带证据编号');
+const validateExtra=(extra,kernel=validatorKernel)=>engine.validateAiInterpretation({answer:validAnswer+'\n'+extra,kernel,plate:validatorPlate});
+const missingCite=validateExtra('二爻妻财甲寅为静爻。');
+assert.equal(missingCite.valid,true);assert.equal(missingCite.canUseSafely,true);assert.deepEqual(missingCite.errors,[]);
+assert.equal(engine.validateAiInterpretation({answer:'先核实现实条件，再观察后续变化。',kernel:validatorKernel,plate:validatorPlate}).valid,true);
+assert.equal(validateExtra('二爻妻财甲寅为静爻。[B01]').canUseSafely,true);
+for(const claim of ['不是三爻持世，而是上爻持世。','并非用神为二爻。','并非用神为丁未。','并非二爻妻财乙卯。','并非用神为二爻，而是初爻。','并非用神为丁未，而是甲子。','二爻生应期线索。','二爻生应验线索。','二爻生应用线索。','二爻生应变线索。']){
+  const result=validateExtra(claim);
+  assert.equal(result.canUseSafely,true,claim+' '+result.errors.join('；'));
+}
+for(const claim of ['不是三爻持世，而是二爻持世。','并非用神为二爻，而是三爻。','并非用神为丁未，而是乙卯。','并非用神为丁未，而是甲寅。','不是二爻妻财乙卯，而是二爻官鬼甲寅。','并非应爻为上爻，实际应爻为二爻。','二爻生应。']){
+  assert.equal(validateExtra(claim).canUseSafely,false,claim);
+}
+const timingKernel={...validatorKernel,evidenceCatalog:[...validatorKernel.evidenceCatalog,{id:'T99',text:'填实：逢未日'}]};
+assert.equal(validateExtra('待丁未日可观察是否填实。[T99]',timingKernel).canUseSafely,true);
+for(const claim of ['二爻是否发动。','二爻缺乏有力动爻生扶。','二爻并非看旬空。','并非日辰生用神。','观察有没有动爻化进。','先观察申日有没有生扶。'])assert.equal(validateExtra(claim).canUseSafely,true,claim);
+for(const claim of ['# 应期依据 [Z99]','待甲丑日可以观察。','待丁未日就会到账。','现在日辰丁未。','逢丙申日可以观察。','定在申日成功。','二爻没有发动却又发动。','二爻没有发动，但已经发动。','并非世克财爻，实际世克财爻。','【Z99】','［Z99］','本卦泽山咸卦。','二爻妻财甲寅为静爻，二爻为官鬼。[L02]','二爻变爻妻财甲寅。[L02]']){
+  assert.equal(validateExtra(claim,timingKernel).canUseSafely,false,claim);
+}
 for(const wrong of ['世爻为三爻父母甲辰，应爻为上爻父母壬戌。[B02]','三爻持世。[B02]','世爻父母甲辰。[B02]','上爻父母甲辰，三爻父母壬戌。[B02]','二爻未发动。[L02]\n二爻发动。[L02]','这件事明天一定成功。','款项下周会到账。'])assert.strictEqual(engine.validateAiInterpretation({answer:validAnswer+'\n'+wrong,kernel:validatorKernel,plate:validatorPlate}).valid,false,'应拒绝错误对应或无条件预言：'+wrong);
 assert.strictEqual(engine.validateAiInterpretation({answer:validAnswer+'\n不能保证一定成功，现实结果仍待验证。',kernel:validatorKernel,plate:validatorPlate}).valid,true,'不应把否定保证的措辞当作承诺');
 assert.strictEqual(engine.validateAiInterpretation({answer:validAnswer+'\n不保证成功。',kernel:validatorKernel,plate:validatorPlate}).valid,true,'直接否定承诺应通过');
 assert.strictEqual(engine.validateAiInterpretation({answer:validAnswer+'\n世爻为上爻父母壬戌，应爻为三爻父母甲辰。[B02]',kernel:validatorKernel,plate:validatorPlate}).valid,true,'正确世应对应必须通过');
+function checkNativeEvidence(lines,monthGZ,dayGZ,position){
+  const plate=engine.buildPlate({lines:[...lines].map(Number),monthGZ,dayGZ});
+  const assessment=engine.buildUseGodAssessment({plate,useGod:{position}});
+  const {focus}=assessment, fixedUseGod={lineLabel:focus.lineLabel,relative:focus.relative,stemBranch:focus.stem+focus.branch};
+  const evidenceCatalog=assessment.evidence;
+  const refs=['U01',...evidenceCatalog.map(row=>row.id).filter(id=>id!=='U01').slice(0,2)].map(id=>'['+id+']').join('');
+  const envelope=assessment.arbitration.label+'。\n固定用神为'+focus.lineLabel+focus.relative+focus.stem+focus.branch+'。'+refs;
+  const validate=extra=>engine.validateAiInterpretation({plate,kernel:{assessment,fixedUseGod,evidenceCatalog},answer:envelope+'\n'+extra});
+  for(const row of evidenceCatalog){
+    const result=validate(row.text+' ['+row.id+']');
+    assert.equal(result.canUseSafely,true,lines+'/'+monthGZ+'/'+dayGZ+'/'+position+' '+row.id+' '+row.text+': '+result.errors.join('；'));
+  }
+  return {validate,evidenceCatalog};
+}
+const nativeCases=[
+  ['878878','丙寅','甲子',1,'三爻 戊午火暗动'],['878878','丙寅','甲子',2,'初爻 戊寅木旺相静爻'],
+  ['878878','丙寅','甲子',3,'按暗动条件看待'],['878878','丙寅','甲子',5,'旬空为真空'],
+  ['878878','甲子','甲寅',1,'四爻 戊申金受日冲且未达旺相，按日破'],['878878','甲子','甲寅',4,'用神四爻 戊申金休囚受日冲，按日破'],
+  ['678878','丙申','甲辰',2,'旬空（真空'],['878878','壬午','壬辰',1,'旬空（假空'],['878878','壬午','壬辰',3,'按假空看待'],
+  ['876878','乙酉','甲戌',1,'三爻 戊午火化空'],['876878','乙酉','甲戌',3,'用神变爻辛酉化空'],
+  ['876878','己卯','甲申',1,'三爻 戊午火化破'],['876878','己卯','甲申',3,'用神变爻辛酉化破'],
+  ['978778','丙寅','甲子',1,'用神初爻发动化长生'],['978778','丙寅','甲子',2,'初爻 丁巳火化长生'],
+  ['696696','丙寅','甲子',1,'用神初爻发动化帝旺','四爻 戊申金化帝旺'],
+  ['776778','丙寅','甲子',1,'三爻 丁丑土化墓'],['776778','丙寅','甲子',3,'用神三爻发动化墓'],
+  ['898878','丙寅','甲子',1,'二爻 戊辰土化绝'],['898878','丙寅','甲子',2,'用神二爻发动化绝'],['898878','丙寅','甲子',5,'为用神动墓']
+];
+for(const [lines,month,day,position,...expected] of nativeCases){
+  const {evidenceCatalog}=checkNativeEvidence(lines,month,day,position);
+  for(const fact of expected)assert(evidenceCatalog.some(row=>row.text.includes(fact)),fact);
+}
+const changedFocus=checkNativeEvidence('876878','乙酉','甲戌',3);
+assert.equal(changedFocus.validate('可留意寅卯月是否出现生扶。').canUseSafely,true);
+const changedItem=engine.buildPlate({lines:[8,7,6,8,7,8],monthGZ:'乙酉',dayGZ:'甲戌'}).lines[2].changed;
+for(const form of ['动化','化出'])assert.equal(changedFocus.validate('三爻'+form+changedItem.relative+changedItem.stem+changedItem.branch+'。').canUseSafely,true);
+assert.equal(changedFocus.validate('用神变爻辛酉出现化空。 [U01]').canUseSafely,true);
+assert.equal(changedFocus.validate('用神变爻辛酉出现化破。 [U01]').canUseSafely,false);
+const passiveFocus=checkNativeEvidence('887778','丙寅','甲子',2);
+for(const claim of ['用神午火受动爻克制。[U01][C01]','用神午火得暗动生扶。[U01]','用神午火无动爻支持。[U01]',
+  '### 用神与动爻关系','本卦为泽山咸卦。[U01]','本卦为泽山咸。[U01]','本卦为咸卦。[U01]','本卦为咸。[U01]'])
+  assert.equal(passiveFocus.validate(claim).canUseSafely,true,claim);
+for(const claim of ['### 用神与动爻关系 [Z99]','### 用神与动爻关系：一定成功','### 用神二爻发动。','本卦为泽风大过卦。[U01]',
+  '本卦为损。','用神受动爻克制且化空。','二爻受动爻克制且化破。[U01]'])
+  assert.equal(passiveFocus.validate(claim).canUseSafely,false,claim);
+const nativeRow=passiveFocus.evidenceCatalog.find(row=>row.id==='C01');
+assert.equal(passiveFocus.validate(nativeRow.text+' ['+nativeRow.id+']，二爻发动。').canUseSafely,false,'引用原文不能掩盖后缀的虚假断言');
+assert.equal(passiveFocus.validate(nativeRow.text+' [Z99]').canUseSafely,false,'原文不能豁免无效编号');
 const directionKernel={...validatorKernel,evidenceCatalog:validatorKernel.evidenceCatalog.concat([{id:'R01',text:'世爻克用神：世爻戌土克用神子水'}])};
 assert.strictEqual(engine.validateAiInterpretation({answer:validAnswer+'\n用神克世爻。[R01]',kernel:directionKernel,plate:validatorPlate}).valid,false,'引用同一个关系编号仍不得反转生克方向');
 assert.strictEqual(engine.validateAiInterpretation({answer:validAnswer+'\n世爻克用神。[R01]',kernel:directionKernel,plate:validatorPlate}).valid,true,'正确生克方向应通过');
 
 const html=fs.readFileSync('./liuyao.html','utf8');
+const aiFlowSource=html.slice(html.indexOf('async function analyzeWithAI(inputId){'),html.indexOf('function loadLiuyaoIndex(){'));
+async function testSingleAiRequest(){
+  const fixed=validatorKernel.fixedUseGod, soft='先核实分工。[L01]', hard='二爻发动。[L02]';
+  for(const [first,second,want,calls] of [[soft,null,soft,1],[hard,null,null,1],[new Error('timeout'),null,null,1],[validAnswer,null,validAnswer,1]]){
+    const record={id:'retry-case',question:'同一件事',aiHistory:[]},inputs={aiQuestion:{value:''}},attempts=[];
+    const context={currentRecord:record,currentPlate:validatorPlate,liuyaoPending:null,aiRequestSeq:0,API_KEY_STORAGE:'test',
+      buildAiKernelContext:()=>validatorKernel,activeUseGod:()=>fixed,useGodSnapshotKey:JSON.stringify,aiPlateContext:()=>'{frozen}',
+      validateLiuyaoAiAnswer:answer=>engine.validateAiInterpretation({answer,kernel:validatorKernel,plate:validatorPlate}),
+      document:{getElementById:id=>inputs[id]},localStorage:{getItem:()=> 'offline-mock-key'},
+      DeepSeekClient:{async requestFinal(options){attempts.push(options);const answer=attempts.length===1?first:second;if(answer instanceof Error)throw answer;return {answer}}},
+      setInterval:()=>1,clearInterval(){},syncLiuyaoAiControls(){},refreshLiuyaoConversation(){},setPlateFocus(){},resizeLiuyaoAi(){},
+      persistCurrent:()=>true,setStatus(){} };
+    await require('node:vm').runInNewContext(aiFlowSource+'\nanalyzeWithAI()',context);
+    assert.equal(attempts.length,calls);
+    assert.equal(record.aiHistory[0]?.answer||null,want);
+    assert.equal(context.liuyaoPending,null);
+  }
+}
+testSingleAiRequest().catch(error=>{console.error(error);process.exitCode=1});
 const inferSource=(html.match(/function inferUseGodTarget\(record\)\{[\s\S]*?\n\}(?=\nfunction ruleSuggestedUseGod)/)||[])[0];
 assert.ok(inferSource,'应能独立提取用神问题路由');
-const useGodLib=require('./liuyao-usegod.js');
+const useGodLib=require('../liuyao-usegod.js');
+for(const questionType of ['other','career']){
+ for(const question of ['地球上有没有外星人','有没有传说中的中国龙','世界上存不存在鬼','这个传闻是不是真的','某事真假','地球上有没有龙','宇宙中真的有龙吗','火星上是否存在龙','海底有没有人见过美人鱼','有没有龙？','有没有地外生命','是否存在地外文明','灵魂存在吗','有没有轮回','前世是真的吗','真的有来世吗','有没有麒麟','是否存在水怪','存不存在野人','有没有史前文明','真的有超能力吗','有没有特异功能','这个说法是不是真的','网上传的是不是真的']){
+  const result=useGodLib.classify({question,questionType,asker:{gender:'男'}});
+  assert.equal(result.target?.category,'existence',question);assert.equal(result.target.value,'ying');
+ }
+ for(const question of ['有没有机会拿到 offer','今天会不会下雨','地球上有没有龙头企业','他有没有对象','我的猫还在不在','这条消息是不是真的','存在感','有没有别的办法','我有没有病','地球上有没有龙虾','海底有没有龙虾','有没有龙舟','有没有龙井','有没有机会考上龙城大学']){
+  assert.notEqual(useGodLib.classify({question,questionType,asker:{gender:'男'}}).target?.category,'existence',question);
+ }
+}
 const inferUseGodTarget=new Function('LiuyaoUseGod',inferSource+';return inferUseGodTarget')(useGodLib);
 assert.deepStrictEqual(inferUseGodTarget({question:'我的病能不能康复',questionType:'career',asker:{mode:'self',gender:'男'}}).value,'shi','本人问自身健康必须先取世爻，不受误选问事类型干扰');
 assert.deepStrictEqual(inferUseGodTarget({question:'这个药的疗效如何',questionType:'other',asker:{mode:'self',gender:'男'}}).value,'子孙','问药物疗效时取子孙爻');
 assert.strictEqual(inferUseGodTarget({question:'他的病能不能康复',questionType:'other',asker:{mode:'other',gender:'男'}}),null,'代录他人健康缺少关系时不得自动猜用神');
+assert.strictEqual(inferUseGodTarget({question:'我的病能不能康复',questionType:'other',asker:{gender:'男'}}).value,'shi');
+assert.strictEqual(inferUseGodTarget({question:'父亲和母亲谁先回家',questionType:'other',asker:{gender:'男'}}),null);
+assert.strictEqual(inferUseGodTarget({question:'请问她喜欢我吗',questionType:'other',asker:{gender:'女'}}).value,'ying');
 for(const [question,value] of [['我父亲的病能不能康复','父母'],['我女儿的病情会好吗','子孙'],['朋友欠我的钱能要回来吗','妻财'],['合同货款何时能收回','妻财']])assert.strictEqual(inferUseGodTarget({question,questionType:'other',asker:{mode:'self',gender:'男'}}).value,value,question);
 for(const question of ['他的病能不能康复','朋友的父亲能康复吗','孩子考试能考上吗','我父亲手术后能康复吗，医生说要观察','我身体不好，妈妈很担心'])assert.strictEqual(inferUseGodTarget({question,questionType:'other',asker:{mode:'self',gender:'男'}}),null,'主体或目标有歧义时应人工确认：'+question);
 const suggestionSource=html.match(/function ruleSuggestedUseGod\(\)\{[\s\S]*?\n\}(?=\nfunction suggestedUseGod)/)[0];
@@ -268,15 +368,23 @@ const debtRecord={question:'朋友欠我的钱能要回来吗',questionType:'oth
 const debtChoice=suggestForRecord(debtRecord,validatorPlate,inferUseGodTarget,engine);
 assert.strictEqual(debtChoice.relative,'妻财');assert.strictEqual(debtChoice.position,2);
 const kernelSource=html.match(/function buildAiKernelContext\(selectedOverride,question\)\{[\s\S]*?\n\}(?=\nfunction aiPlateContext)/)[0];
-const buildPageKernel=new Function('LiuyaoVerdict','currentRecord','currentPlate','activeUseGod','LiuyaoEngine','function isHighRiskQuestion(question){return LiuyaoVerdict.isHighRisk(currentRecord.question)||LiuyaoVerdict.isHighRisk(question)};'+kernelSource+';return buildAiKernelContext()').bind(null,require('./liuyao-verdict.js'));
+const buildPageKernel=new Function('currentRecord','currentPlate','activeUseGod','LiuyaoEngine','isHighRiskQuestion',kernelSource+';return buildAiKernelContext()');
 assert.throws(()=>buildPageKernel(debtRecord,validatorPlate,()=>null,engine),/无法唯一定位用神/,'歧义候选必须阻止自动发起解读');
-assert.strictEqual(buildPageKernel(debtRecord,validatorPlate,()=>debtChoice,engine).fixedUseGod.position,2,'修正后的用神必须进入真实 AI 上下文');
-const historySource=html.match(/function renderAiHistory\(\)\{[\s\S]*?\n\}(?=\nfunction useGodSnapshotKey)/)[0];
-const renderOldHistory=new Function('LiuyaoVerdict','currentRecord','activeUseGod','useGodSnapshotKey','LiuyaoEngine','esc','nl','buildAiKernelContext','function isHighRiskQuestion(question){return LiuyaoVerdict.isHighRisk(currentRecord.question)||LiuyaoVerdict.isHighRisk(question)};'+historySource+';return renderAiHistory()').bind(null,require('./liuyao-verdict.js'));
-const oldHistoryHtml=renderOldHistory({aiHistory:[{question:'原问题',answer:'原始回答',kernelVersion:'LIUYAO-ASSESSMENT-2026.09.05-v3',useGodSnapshot:debtChoice}]},()=>debtChoice,()=> 'same-use-god',engine,String,String,()=>{throw new Error('旧版不应按新版重新背书')});
-assert.match(oldHistoryHtml,/旧版规则解读/);assert.match(oldHistoryHtml,/原始回答/);
+assert.strictEqual(buildPageKernel(debtRecord,validatorPlate,()=>debtChoice,engine,()=>false).fixedUseGod.position,2,'修正后的用神必须进入真实 AI 上下文');
+const historySource=html.match(/function liuyaoTurnKey\(turn\)\{[\s\S]*?\n(?=function useGodSnapshotKey)/)[0];
+const cleaner=html.match(/^function cleanLiuyaoAnswer\(value\)\{[\s\S]*?^\}/m)[0];
+const cleanAnswer=new Function(cleaner+';return cleanLiuyaoAnswer')();
+assert.equal(cleanAnswer('**主句**（【U01】、[L01]）、 [D01]  。保留（正常说明） (［B02］, [T03]) ！'),'主句。保留（正常说明）！');
+const renderOldHistory=new Function("currentRecord","activeUseGod","useGodSnapshotKey","esc","nl","formatIso","collapsedLiuyaoTurns","isHighRiskQuestion",cleaner+";"+historySource+";return renderAiHistory()");
+const oldTurn={question:"原问题",answer:"**原始回答**【U01】",useGodSnapshot:debtChoice};
+const oldHistoryHtml=renderOldHistory({id:"old",aiHistory:[oldTurn]},()=>({position:1}),item=>String(item.position),String,String,()=>"",new Set(),()=>false);
+assert.match(oldHistoryHtml,/旧用神/);assert.match(oldHistoryHtml,/原始回答/);assert.doesNotMatch(oldHistoryHtml,/U01|旧版规则解读|\*\*/);assert.match(oldTurn.answer,/U01/);
 assert.match(html,/id="blankPlate"/);
 assert.match(html,/id="resultArea" hidden/);
+assert.equal((html.match(/class="coin-face coin-zi" aria-hidden="true"><i>开<\/i><i>元<\/i><i>通<\/i><i>宝<\/i>/g)||[]).length,3);
+assert.match(html,/<a class="skip" href="#main">/);
+assert.match(html,/#castTimeInfo\{min-height:max\(29px,1lh\)\}/);
+assert.doesNotMatch(html,/src="record-alpha-index\.js/);
 assert.match(html,/逐爻摇卦/);
 assert.match(html,/一键成卦/);
 assert.match(html,/手动录入/);
@@ -305,7 +413,7 @@ assert.match(html,/手动指定用神所在爻/);
 assert.match(html,/手工选择参考表/);
 assert.match(html,/旺衰用于后续判断，不用于反推用神身份/);
 assert.match(html,/男问妻财，女问官鬼/);
-assert.match(html,/明确写出固定用神的爻位、六亲和干支/);
+assert.match(html,/不能重新排盘、替换用神/);
 assert.match(html,/function renderUseGodRelations\(\)/);
 assert.match(html,/LiuyaoEngine\.buildUseGodRelations/);
 assert.match(html,/LiuyaoEngine\.buildUseGodAssessment/);
@@ -314,8 +422,7 @@ assert.match(html,/function validateLiuyaoAiAnswer\(answer,kernel\)/);
 assert.match(html,/LiuyaoEngine\.validateAiInterpretation/);
 assert.match(html,/fixedUseGod/);
 assert.match(html,/evidenceCatalog/);
-assert.match(html,/AI 回答未通过盘面校验/);
-assert.doesNotMatch(html,/retryMessages|onRetry/,'不应自动重试耗费额度');
+assert.doesNotMatch(html,/初稿未通过盘面校验，正在纠正/);
 assert.match(html,/kernelVersion:kernel\.assessment\.version/);
 assert.match(html,/一个卦只能问同一件事，请重新起卦/);
 assert.match(html,/function showUseGodRelation\(nodeId,index\)/);
@@ -349,6 +456,12 @@ assert.doesNotMatch(html,/用神与初判留痕/);
 assert.match(html,/function showTerm\(term,position,kind\)/);
 assert.match(html,/id="termDialog"/);
 assert.match(html,/function copySharePlate\(\)/);
+for(const needle of ['liuyao-share-image.js?v=20261117.1','assets/dist/liuyao-post.bundle.css?v=20261212.11b','class="ly-save-image"','ly-copy-full','function copyFallback','function copyText'])assert.ok(html.includes(needle),needle);
+const shareImage=fs.readFileSync('./liuyao-share-image.js','utf8');
+for(const needle of ['window.drawLiuyaoShareImage','navigator.canShare','MicroMessenger','长按图片保存','qimenbazi.cn','toDataURL','规则初断仅供参考 · 已隐藏姓名与性别'])assert.ok(shareImage.includes(needle),needle);
+const premiumCss=fs.readFileSync('./liuyao-premium.css','utf8');
+assert.match(premiumCss,/@media\(max-width:620px\)\{[^}]*\.plate-actions>button:not\(\.ly-save-image\)/);
+assert.match(premiumCss,/@media\(max-width:360px\)\{\s*\.ai-box #aiHistory\{min-width:0\}\s*\.ai-turn-meta\{flex-wrap:nowrap;/);
 assert.match(html,/function printCurrentPlate\(\)/);
 assert.match(html,/@media print/);
 assert.match(html,/id="historyTopic"/);
@@ -366,23 +479,31 @@ assert.match(html,/function renderReadingGuide\(\)/);
 assert.match(html,/function guideReading\(step\)/);
 assert.match(html,/AI_QUICK_QUESTIONS/);
 assert.match(html,/id="aiQuickQuestions"/);
-assert.match(html,/function fillAiQuestion\(index\)/);
-assert.match(html,/id="largeTextToggle"/);
-assert.match(html,/function toggleLargeText\(\)/);
+assert.match(html,/function fillAiQuestion\(index,id\)/);
+assert.doesNotMatch(html,/largeTextToggle|toggleLargeText|setLargeText|TEXT_SIZE_STORAGE|liuyao_large_text|large-text/);
+assert.doesNotMatch(html,/viewHint|mode-switch|accessibility-tools|setDisplayMode|responsiveDisplayMode|preferredDisplayMode|syncResponsiveDisplay|liuyao_display_mode|DISPLAY_STORAGE/);
+assert.match(html,/<body class="professional">/);
+assert.doesNotMatch(html,/document\.body\.class(?:List|Name)/);
+assert.match(html,/addEventListener\('resize',centerRelationOrbit\)/);
+const portraitStyles=html.match(/@media\(max-width:900px\) and \(orientation:portrait\)\{([\s\S]*?)\n\}/);
+assert.ok(portraitStyles,'手机竖屏样式缺失');
+assert.match(portraitStyles[1],/\.plate\{overflow-x:auto\}/);
+assert.match(portraitStyles[1],/\.plate-head,\.line-row\{min-width:690px\}/);
+assert.doesNotMatch(portraitStyles[1],/display:none|overflow-x:hidden|grid-template-columns/);
 assert.match(html,/@media\(max-width:900px\) and \(orientation:portrait\)/);
 assert.match(html,/@media\(max-width:900px\) and \(orientation:landscape\)/);
 assert.doesNotMatch(html,/document\.body\.className=mode/);
 assert.match(html,/liuyao_records_v1/);
-assert.strictEqual(deepseekClient.MODEL,'deepseek-v4-flash');
-assert.match(html,/src="deepseek-client\.js\?v=20261105\.4"/);
-assert.match(html,/DeepSeekClient\.requestFinal\(\{messages:messages,maxTokens:4096/);
-assert.match(html,/requestId!==aiRequestSeq/);
-assert.match(html,/useGodKeyAtStart=useGodSnapshotKey\(kernel\.fixedUseGod\)/);
-assert.match(html,/useGodSnapshotKey\(activeUseGod\(\)\)!==useGodKeyAtStart/);
-assert.match(html,/function saveUseGod\(\)[\s\S]{0,900}aiRequestSeq\+\+/);
-assert.match(html,/证据编号已核对/);
-assert.match(html,/基于旧用神/);
-assert.match(html,/旧答待重验/);
+assert.strictEqual(deepseekClient.MODEL,'deepseek-flash');
+assert.match(html,/src="assets\/dist\/liuyao-boot\.bundle\.js\?v=20261212\.11b"/);
+assert.match(html,/DeepSeekClient\.requestFinal\(\{messages:messages,budgetMode:'trim',maxTokens:4096/);
+assert.match(html,/liuyaoPending===request&&request.id===aiRequestSeq/);
+assert.match(html,/useGodKey=useGodSnapshotKey\(kernel\.fixedUseGod\)/);
+assert.match(html,/useGodSnapshotKey\(activeUseGod\(\)\)===useGodKey/);
+assert.match(html,/function saveUseGod\(\)[\s\S]{0,900}invalidateLiuyaoAi\(\)/);
+assert.doesNotMatch(html,/证据编号已核对/);
+assert.match(html,/旧用神/);
+assert.match(html,/cleanLiuyaoAnswer\(turn\.answer\)/);
 assert.doesNotMatch(html,/assessmentSnapshot:kernel\.assessment/);
 assert.match(html,/LiuyaoEngine\.validatePlateSnapshot\(record\.plateSnapshot\)/);
 assert.match(html,/function validStoredUseGod\(record\)/);
@@ -391,19 +512,25 @@ assert.match(fs.readFileSync('./liuyao-usegod.js','utf8'),/本人问自身疾病
 assert.match(fs.readFileSync('./liuyao-usegod.js','utf8'),/medicineWords/);
 assert.doesNotMatch(html,/暂按初爻到上爻列出第一个候选/);
 assert.match(html,/confidence!==['"]高['"]/);
-assert.match(html,/src="bazi-engine\.js\?v=20261110\.3"/);
+assert.doesNotMatch(html,/src="bazi-(?:engine|shensha)\.js/);
+assert.match(html,/SolarPillars\.buildPillars\(time\)/);
+assert.match(fs.readFileSync('./liuyao-premium.css','utf8'),/^body\{overflow-x:clip\}/);
+assert.deepEqual(require('../scripts/build-dist.cjs').manifest['liuyao-boot.bundle.js'],
+  ['asset-loader.js','solar-pillars.js','site-notice.js','deepseek-client.js','liuyao-usegod.js','liuyao-verdict.js']);
 assert.match(html,/@media\(max-width:620px\)/);
 assert.match(html,/min-height:44px/);
-assert.match(html,/<script src="liuyao-engine\.js\?v=20261101\.1/);
+assert.match(html,/<script src="liuyao-engine\.js\?v=20261209\.2/);
 [...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)].filter(match=>match[1].trim()).forEach(match=>new Function(match[1]));
 
 const qimen=fs.readFileSync('./index.html','utf8');
 const bazi=fs.readFileSync('./bazi.html','utf8');
-assert.match(html,/<nav class="top-row module-nav" aria-label="术数模块">\s*<a class="back page-switch" href="index\.html">奇门<\/a>\s*<a class="back page-switch" href="bazi\.html">八字<\/a>\s*<a class="back page-switch" href="liuyao\.html" aria-current="page">六爻<\/a>\s*<a class="back page-switch" href="ziwei\.html">紫微<\/a>\s*<a class="back page-switch" href="daily\.html">日运<\/a>/);
+require('./check-module-nav.cjs')(html, 'liuyao.html');
+assert.doesNotMatch(html,/id="recordImport"|on(?:click|change)="(?:exportRecords|importRecords)\(/);
+for(const name of ['exportRecords','importRecords','validImportedRecord'])assert.ok(html.includes(`function ${name}(`));
 // 2026-11-01 墨金视觉与三步起卦流程：共用题头、铜钱摇卦、其他方式、换日开关、手机底部操作条
-assert.match(html,/<link rel="stylesheet" href="premium-base\.css\?v=20261101\.2">/);
-assert.match(html,/<link rel="stylesheet" href="liuyao-premium\.css\?v=20261101\.1">/);
-assert.match(html,/<script src="premium-base\.js\?v=20261101\.2" defer><\/script>/);
+assert.match(html,/<link rel="stylesheet" href="premium-base\.css\?v=20261209\.1">/);
+assert.match(html,/<link rel="stylesheet" href="assets\/dist\/liuyao-post\.bundle\.css\?v=20261212\.11b">/);
+assert.match(html,/<script src="assets\/dist\/shared-ui\.bundle\.js\?v=20261212\.11b" defer><\/script>/);
 assert.match(html,/<script src="liuyao-premium\.js\?v=20261101\.1" defer><\/script>/);
 assert.match(html,/<header class="top">[\s\S]*class="appbar"[\s\S]*class="page-intro"/);
 assert.match(html,/id="lySteps"[\s\S]*问事[\s\S]*摇卦[\s\S]*盘面与解读/);
@@ -425,9 +552,18 @@ assert.match(html,/<option value="7">少阳（静）<\/option><option value="8">
 }
 assert.match(html,/data-other="hexagram"/);assert.match(html,/LiuyaoEngine\.linesFromHexagrams/);
 assert.match(html,/梅花法 · 仅一动爻 · 非纳甲正法/);assert.match(html,/LiuyaoEngine\.meihuaCast/);
-assert.match(html,/id="dayBoundary"[\s\S]*23:00 换日（子初，默认/);assert.match(html,/function computePillars\(time,boundary\)/);
+assert.doesNotMatch(html,/id="(?:dayBoundary|askerMode)"/);
+assert.match(html,/CAST_DAY_BOUNDARY='23'/);assert.match(html,/asker:\{mode:'self'/);
+assert.match(html,/function computePillars\(time,boundary\)/);
+for(const id of ['castTime','gender','personName'])assert.ok(html.includes('id="'+id+'"'));
+const genderOptions=html.match(/<select id="gender">([\s\S]*?)<\/select>/)[1];
+assert.deepEqual([...genderOptions.matchAll(/<option value="([^"]+)">/g)].map(([,value])=>value),['男','女']);
+assert.match(html,/ly-verdict-reassure/);
+const presented=html.slice(html.indexOf('function renderVerdict()'),html.indexOf('function openWhyDetails()'));
+assert.doesNotMatch(presented,/esc\(v\.rule\)|R=|M=|T=|decisionTable/);
 assert.match(html,/if\(!castTimeEdited\)useCurrentTime\(\)/);assert.match(html,/id="castTimeInfo"/);
-assert.match(html,/<details class="more-fields field full" id="moreFields">/);
+assert.doesNotMatch(html,/id="moreFields"/);
+assert.match(html,/<fieldset id="castFields"[^>]*>[\s\S]*?id="personName"[\s\S]*?id="gender"[\s\S]*?id="question"[\s\S]*?<\/fieldset>/);
 assert.match(html,/id="lyDock"/);assert.match(html,/function updateFlow\(\)/);
 assert.match(html,/class="m-change"/);
 assert.match(html,/LiuyaoEngine\.rankUseGodCandidates/);assert.match(html,/野鹤另有经验/);
@@ -442,7 +578,7 @@ for(const tag of ['卦变反吟','六合变六冲','六冲变六合','独发','�
 }
 // ---------- 用神对照库 / 引导问答 / AI 建议（2026-11-01） ----------
 {
-  const U=require('./liuyao-usegod.js');
+  const U=require('../liuyao-usegod.js');
   const self={mode:'self',gender:'男'},selfF={mode:'self',gender:'女'};
   const expectations=[
     ['今晚还会喝到啤酒吗','other',self,'妻财','food'],
@@ -519,13 +655,13 @@ for(const tag of ['卦变反吟','六合变六冲','六冲变六合','独发','�
   const hiddenChoice=resolveForPlate(hiddenCase.plate,engine)({kind:'relative',value:hiddenCase.relative,reason:'测试'},{origin:'guide',source:'引导问答'});
   assert.strictEqual(hiddenChoice.hidden,true);assert.strictEqual(hiddenChoice.relative,hiddenCase.relative);assert.match(hiddenChoice.reason,/用神不上卦/);
   // 页面：为什么取这个用神、来源、引导与 AI 入口
-  assert.match(html,/<script src="liuyao-usegod\.js\?v=\d+\.\d+"><\/script>/);
+  assert.match(html,/<script src="assets\/dist\/liuyao-boot\.bundle\.js\?v=20261212\.11b"><\/script>/);
   assert.match(html,/renderUseGodWhy\(\)\+/);
   assert.match(html,/为什么取这个用神：/);
   assert.match(html,/var USE_GOD_ORIGIN_LABELS=\{library:'对照库',type:'问事类型',guide:'引导问答',ai:'AI 建议',manual:'手动'\}/);
   assert.match(html,/function answerUseGodGuide\(id\)/);assert.match(html,/LiuyaoUseGod\.guideStep/);
   assert.match(html,/async function requestUseGodAi\(\)/);assert.match(html,/LiuyaoUseGod\.parseAiSuggestion/);
-  assert.doesNotMatch(html,/API_KEY_STORAGE|apiKey|API Key/,'用神建议只走本站服务');
+  assert.doesNotMatch(html,/API_KEY_STORAGE|apiKey|API Key/);
   assert.match(html,/<span class="ug-ai-badge">AI 建议<\/span>/);assert.match(html,/onclick="adoptUseGodAi\(\)">采纳<\/button>/);
   assert.match(html,/selectionSource:selectionSource/);
   assert.doesNotMatch(html,/function suggestedUseGod\(\)\{[^}]*useGodAi/,'AI 建议不得自动成为用神，必须由用户采纳');
@@ -587,10 +723,14 @@ for(const tag of ['卦变反吟','六合变六冲','六冲变六合','独发','�
 {
   const computeSource=html.match(/function computePillars\(time,boundary\)\{[\s\S]*?\n\}/)[0];
   const hourSource=html.match(/function hourBranchOf\(hour\)\{[^\n]*\}/)[0];
-  const fakeBazi={buildPillars:t=>({year:'丙午',month:'戊戌',day:t.hour>=23?'庚辰':'己卯',hour:'x'})};
-  const computePillars=new Function('BaziEngine','LiuyaoEngine','HOUR_BRANCHES',hourSource+';'+computeSource+';return computePillars')(fakeBazi,engine,'子丑寅卯辰巳午未申酉戌亥');
+  const fakeSolarPillars={buildPillars:t=>({year:'丙午',month:'戊戌',day:t.hour>=23?'庚辰':'己卯',hour:'x'})};
+  const boundarySource=html.match(/var CAST_DAY_BOUNDARY='\d+';/)[0];
+  const computePillars=new Function('SolarPillars','LiuyaoEngine','HOUR_BRANCHES',boundarySource+hourSource+';'+computeSource+';return computePillars')(fakeSolarPillars,engine,'子丑寅卯辰巳午未申酉戌亥');
   assert.strictEqual(computePillars({year:2026,month:11,day:1,hour:23,minute:30},'23').day,'庚辰');
   assert.strictEqual(computePillars({year:2026,month:11,day:1,hour:23,minute:30},'0').day,'己卯');
+  assert.strictEqual(computePillars({year:2026,month:11,day:1,hour:23,minute:59},0).day,'己卯');
+  assert.strictEqual(computePillars({year:2026,month:11,day:1,hour:22,minute:59},'23').day,'己卯');
+  assert.strictEqual(computePillars({year:2026,month:11,day:2,hour:0,minute:0},'23').hourBranch,'子');
   assert.strictEqual(computePillars({year:2026,month:11,day:1,hour:23,minute:30},'0').hourBranch,'子');
   assert.strictEqual(computePillars({year:2026,month:11,day:1,hour:20,minute:30},'23').hourBranch,'戌');
 }
@@ -715,7 +855,7 @@ assert.ok(/卦变反吟/.test(fs.readFileSync('./liuyao-engine.js','utf8')));
 
 // 本卦结论（规则初断）：liuyao-verdict.js 决策表
 {
-  const V=require('./liuyao-verdict.js');
+  const V=require('../liuyao-verdict.js');
   const verdictOf=(lines,monthGZ,dayGZ,useGod,question,category)=>{const plate=engine.buildPlate({lines,monthGZ,dayGZ});const assessment=engine.buildUseGodAssessment({plate,useGod});return {plate,v:V.build({plate,assessment,useGod,question,category})}};
   // 决策表有序、编号唯一、标签齐全
   assert.deepStrictEqual(V.decisionTable.map(r=>r.id),['D1','D2','D3','D4','D5','D6','D7','D8','D9','D10','D11']);
@@ -758,10 +898,13 @@ assert.ok(/卦变反吟/.test(fs.readFileSync('./liuyao-engine.js','utf8')));
   // 9. 用神改了，结论跟着变：同一盘改按官鬼（上爻寅木）
   const byType=verdictOf([8,8,9,8,8,7],'戊戌','庚辰',{position:6,hidden:false},'今晚我还会喝啤酒吗','job');
   assert.notStrictEqual(byType.v.label,beer.v.label);assert.match(byType.v.focusName,/上爻官鬼丙寅/);
+  const existence=verdictOf([8,8,9,8,8,7],'戊戌','庚辰',{position:6,hidden:false},'地球上有没有外星人','existence');
+  assert.equal(existence.v.rule,byType.v.rule);assert.deepEqual(existence.v.scores,byType.v.scores);
+  assert.match(existence.v.answer,/实象|实形|虚实/);assert.doesNotMatch(existence.v.answer,/办成|多半能成/);
   // 页面：结论卡、用神条、盘面与关系图常显、依据明细与复盘默认折叠、对照库只在抽屉里
-  assert.match(html,/<script src="liuyao-verdict\.js\?v=\d+\.\d+"><\/script>/);
+  assert.match(html,/<script src="assets\/dist\/liuyao-boot\.bundle\.js\?v=20261212\.11b"><\/script>/);
   const plateBody=html.match(/function renderPlate\(\)\{[\s\S]*?\n\}/)[0];
-  const order=['renderVerdict()','renderUseGodWhy()','id="plateRows"','relation-box">'+"'"+'+relationHtml','id="whyDetails"','id="aiBox"','id="reviewBox"'].map(token=>plateBody.indexOf(token));
+  const order=['renderVerdict()','renderUseGodWhy()','id="plateRows"','relation-box">'+"'"+'+relationHtml','id="whyDetails"','renderLiuyaoAiBox()','id="reviewBox"'].map(token=>plateBody.indexOf(token));
   order.forEach((pos,index)=>assert.ok(pos>0,'renderPlate 缺少第 '+index+' 段'));
   for(let k=1;k<order.length;k++)assert.ok(order[k]>order[k-1],'页面顺序应为 结论→用神条→盘面→关系图→依据明细→AI→复盘');
   assert.match(plateBody,/<details class="why-details" id="whyDetails"><summary>[\s\S]*?为什么这么断/);assert.doesNotMatch(plateBody,/id="whyDetails" open/);
@@ -780,7 +923,7 @@ assert.ok(/卦变反吟/.test(fs.readFileSync('./liuyao-engine.js','utf8')));
   assert.match(html,/currentVerdict=computeVerdict\(useGod,currentUseGodAssessment\)/,'结论随当前用神重算');
   assert.match(html,/<span class="vd-badge"[^>]*>规则初断<\/span>/);assert.match(html,/primary\.textContent='看结论'/);
   // AI 深入解读：以规则初断和已定用神为前提
-  assert.match(html,/<h3>深入解读<\/h3>/);assert.match(html,/evidence\.push\(\{id:'V01',kind:'verdict'/);assert.match(html,/ruleVerdict:kernel\.ruleVerdict\?/);
-  assert.match(html,/请把 ruleVerdict 和已定用神当作前提/);assert.match(html,/不得推翻规则内核或另立用神/);
+  assert.match(html,/<h3 id="lyAiTitle">深入解读<\/h3>/);assert.match(html,/evidence\.push\(\{id:'V01',kind:'verdict'/);assert.match(html,/evidenceCatalog:kernel\.evidenceCatalog\.map/);assert.doesNotMatch(html,/ruleVerdict:kernel\.ruleVerdict\?/);
+  assert.match(html,/固定用神、局部证据与规则初断作答/);assert.match(html,/不能重新排盘、替换用神/);
 }
 console.log('liuyao page checks ok: 4096 inputs, 64 hexagrams, 12 months x 60 days, hidden lines, rule priority, AI fact bindings, chant/sanhe/void/coin rules, use-god library/guide/AI, text-over-type priority, rule verdict + layout');

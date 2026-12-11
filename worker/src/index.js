@@ -53,11 +53,42 @@ export async function reserve(db, credential, ip, now) {
   return result[1].results[0];
 }
 export async function refund(db, id, now) {
-  try { await db.batch([stmt(db, 'UPDATE attempts SET refunded=1 WHERE id=? AND refunded=0', id)]); }
-  catch (error) {
-    if (!String(error.message).includes('refund_limit')) throw databaseError(error, now);
+  try {
+    const [result] = await db.batch([stmt(db, 'UPDATE attempts SET refunded=1 WHERE id=? AND refunded=0', id)]);
+    if (result.success === false) throw new Error(result.error || 'database failure');
+    return result.meta.changes === 1;
+  } catch (error) {
+    if ((String(error.message) + String(error.cause?.message || '')).includes('refund_limit')) return false;
+    throw databaseError(error, now);
   }
 }
+async function readQuota(db, credential, ip, now) {
+  const { paid_remaining, active_expires_at, free_used, cred_today_used, ip_today_used, site_today_used } = await stmt(db, `
+    SELECT credentials.free_used, COALESCE(paid.remaining, 0) AS paid_remaining,
+           COALESCE(paid.expires_at, 0) AS active_expires_at,
+           COALESCE(personal.used, 0) AS cred_today_used, COALESCE(network.used, 0) AS ip_today_used,
+           COALESCE(site.used, 0) AS site_today_used
+    FROM credentials
+    LEFT JOIN (
+      SELECT credential, SUM(granted-used) AS remaining, MAX(expires_at) AS expires_at
+      FROM orders WHERE credential=? AND status='paid' AND used<granted AND expires_at>? GROUP BY credential
+    ) paid ON paid.credential=credentials.hash
+    LEFT JOIN buckets personal ON personal.scope='credential' AND personal.bucket=? AND personal.subject=?
+    LEFT JOIN buckets network ON network.scope='ip' AND network.bucket=? AND network.subject=?
+    LEFT JOIN buckets site ON site.scope='site' AND site.bucket=? AND site.subject='*'
+    WHERE credentials.hash=?`, credential, now, dayKey(now), credential, dayKey(now), ip, dayKey(now), credential).first();
+  const free_daily_limit = 5, free_lifetime_limit = 100;
+  const has_paid = paid_remaining > 0;
+  const free_lifetime_remaining = Math.max(0, free_lifetime_limit - free_used);
+  const free_today_personal_remaining = Math.max(0, Math.min(free_lifetime_remaining, free_daily_limit - cred_today_used));
+  const free_today_remaining = Math.max(0, Math.min(free_today_personal_remaining, 20 - ip_today_used, 300 - site_today_used));
+  return {
+    paid_remaining, expires_at: has_paid ? active_expires_at : 0, has_paid, free_daily_limit, free_lifetime_limit,
+    free_lifetime_remaining, free_today_personal_remaining, free_today_remaining,
+    free_pool_limited: !has_paid && free_today_personal_remaining > 0 && free_today_remaining === 0
+  };
+}
+
 async function jsonBody(request, max = 32768, allowEmpty = false) {
   if (Number(request.headers.get('content-length')) > max) fail(413, 'body_too_large', '请求内容过长');
   const reader = request.body?.getReader();
@@ -91,7 +122,7 @@ export function validateChat(body) {
   if (messages.at(-1).role !== 'user' || messages.reduce((n, m) => n + m.content.length, 0) > 24000) fail(400, 'input_too_long', '输入过长，请缩短问题或新建解读');
   const tokens = body.max_tokens ?? 4096;
   if (!Number.isInteger(tokens) || tokens < 1 || tokens > 4096) fail(400, 'invalid_tokens', '输出长度须在 1 至 4096 之间');
-  return { model: 'deepseek-v4-flash', thinking: { type: 'disabled' }, max_tokens: tokens,
+  return { model: 'deepseek-flash', thinking: { type: 'disabled' }, max_tokens: tokens,
     messages: [{ role: 'system', content: messages.filter(m => m.role === 'system').map(m => m.content).join('\n') + '\n' + POLICY }, ...messages.filter(m => m.role !== 'system')] };
 }
 function paymentConfig(env) {
@@ -219,6 +250,11 @@ export function createService({ db, fetchImpl = fetch, now = Date.now, pause = m
         const token = random();
         await batch(db, [stmt(db, 'INSERT INTO credentials(hash,created_at) VALUES (?,?)', hash(token), time)], time);
         result = { credential: token };
+      } else if (url.pathname === '/api/quota' && request.method === 'GET') {
+        await rate(db, 'quota_ip', ip, time, 60);
+        const credential = await auth(request);
+        await rate(db, 'quota_credential', credential.hash, time, 30);
+        result = await readQuota(db, credential.hash, ip, time);
       } else if (url.pathname === '/api/chat' && request.method === 'POST') {
         const credential = await auth(request);
         const payload = validateChat(await jsonBody(request, 65536));
@@ -230,7 +266,11 @@ export function createService({ db, fetchImpl = fetch, now = Date.now, pause = m
             method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + env.DEEPSEEK_API_KEY },
             body: JSON.stringify(payload), signal: AbortSignal.timeout(60000)
           });
-          if (response.status >= 500) { await refund(db, attempt.id, time); fail(502, 'upstream_failure', 'AI 服务暂时不可用；退还额度每天最多 3 次。重试会消耗额度'); }
+          if (response.status >= 500 || response.status === 429) {
+            await refund(db, attempt.id, time);
+            if (response.status === 429) fail(503, 'upstream_busy', 'AI 服务当前繁忙，请稍后再试；退还额度每天最多 3 次。');
+            fail(502, 'upstream_failure', 'AI 服务暂时不可用，请稍后再试；退还额度每天最多 3 次。');
+          }
           if (!response.ok) fail(502, 'upstream_rejected', 'AI 服务暂时无法完成请求。重试会消耗额度');
           try { data = await jsonBody(response, 1048576); }
           catch (error) {
@@ -244,8 +284,14 @@ export function createService({ db, fetchImpl = fetch, now = Date.now, pause = m
         }
         // 不透传上游错误、请求信息或其它任意字段。
         const choice = data?.choices?.[0];
-        result = { choices: [{ finish_reason: typeof choice?.finish_reason === 'string' ? choice.finish_reason : 'stop',
-          message: { content: typeof choice?.message?.content === 'string' ? choice.message.content : '' } }] };
+        const reason = ['stop', 'length', 'content_filter', 'tool_calls', 'insufficient_system_resource'].includes(choice?.finish_reason)
+          ? choice.finish_reason : 'stop';
+        const content = typeof choice?.message?.content === 'string' ? choice.message.content : '';
+        result = { choices: [{ finish_reason: reason, message: { content } }] };
+        if (response.status === 200 && !content.trim() && reason !== 'content_filter') {
+          result.choices[0].message.content = '';
+          result.refunded = await refund(db, attempt.id, time);
+        }
       } else if (url.pathname === '/api/feedback' && request.method === 'POST') {
         const body = await jsonBody(request, 8192);
         if (!body || typeof body !== 'object' || Array.isArray(body)) fail(400, 'invalid_feedback', '反馈格式错误');

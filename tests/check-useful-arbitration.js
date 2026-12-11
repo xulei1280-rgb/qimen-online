@@ -1,3 +1,4 @@
+const repoRoot = require('node:path').resolve(__dirname, '..');
 // Behavioral checks for the useful-element decision contract.
 // These are theoretical structure/evidence tests, not claims of predictive accuracy.
 // No person's desired useful elements, income history, or desired strength label
@@ -9,8 +10,8 @@ const vm = require('node:vm');
 
 const context = { console, Date, Math };
 vm.createContext(context);
-for (const file of ['qimen.js', 'bazi-engine.js']) {
-  vm.runInContext(fs.readFileSync(path.join(__dirname, file), 'utf8'), context, { filename: file });
+for (const file of ['qimen.js', 'bazi-shensha.js', 'bazi-engine.js']) {
+  vm.runInContext(fs.readFileSync(path.join(repoRoot, file), 'utf8'), context, { filename: file });
 }
 const E = context.BaziEngine;
 assert.ok(E, 'The real BaziEngine must load');

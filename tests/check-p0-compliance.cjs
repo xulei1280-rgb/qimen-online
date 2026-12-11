@@ -3,9 +3,9 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const engine = require('./liuyao-engine.js');
-const verdict = require('./liuyao-verdict.js');
-const useGod = require('./liuyao-usegod.js');
+const engine = require('../liuyao-engine.js');
+const verdict = require('../liuyao-verdict.js');
+const useGod = require('../liuyao-usegod.js');
 const read = file => fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
 const pages = ['index.html', 'bazi.html', 'liuyao.html', 'ziwei.html', 'daily.html'];
 const notice = 'AI 生成内容，可能有误，请勿据此作重要决定。';
@@ -31,24 +31,24 @@ async function checkQimen() {
   };
   element('aiMode').value = 'brief';
   const plate = { juInfo: {}, ganzhi: {}, kongWang: [], gongs: Array.from({ length: 10 }, () => ({})) };
-  const oldRecord = { id: 1, questionType: 'health', tag: '健康疾病', name: '旧记录', data: plate, solarTime: { year: 2026, month: 11, day: 5 } };
+  const oldRecord = { id: 1, questionType: 'health', tag: '健康疾病', name: '旧记录', aiHistory: [{q: '旧健康问题样本', a: '不应发给模型的旧答'}], data: plate, solarTime: { year: 2026, month: 11, day: 5 } };
   let sent;
   const context = {
     document: { getElementById: element }, plateData: plate, aiHistory: [], aiTopic: null,
-    qimenAiRequestSeq: 0, aiCollapsed: {}, plateInputFingerprint: 'same',
+    qimenAiRequestSeq: 0, qimenAiPendingRequest: 0, qimenCalendarRequest: 0, qimenLocationRequest: 0, qimenPlaceSearch: [0,0], window: {}, qimenSavedClock: () => true, qimenRememberedLocation: null, validQimenLongitude: () => null, explicitQimenLocation: () => null, aiCollapsed: {}, plateInputFingerprint: 'same',
     AUTO_HISTORY_STORAGE: 'auto', SAVED_HISTORY_STORAGE: 'saved',
-    getRecords: () => [oldRecord], getLongitude: () => 120,
+    getRecords: () => [oldRecord], qimenLinkedBazi: null, getLongitude: () => 120,
     currentPlateInputFingerprint: () => 'same', ensureCurrentPlate: () => true,
     getPalaceMarks: () => [], palaceStemText: () => '', getRiskWarnings: () => [],
-    getJieQiNote: () => '', buildQimenBaziContext: () => '', cloneQimenBazi: () => null,
+    qimenLinkedBirth: () => null, cancelQimenBaziAction() {}, getJieQiNote: () => '', buildQimenBaziContext: () => '', cloneQimenBazi: () => null,
     esc: String, pad: value => String(value).padStart(2, '0'), renderAssistInfo: () => '', renderAIHistory: () => '',
     DeepSeekClient: { async requestFinal(options) { sent = options.messages; return { answer: '' }; } }
   };
   for (const name of ['refreshAssistInfo', 'clearQimenAiPending', 'showQimenAiPending', 'updateAiButtonLabel',
     'autoGrowQimenAiTextarea', 'setControlsFromTime', 'saveSolarSettings', 'refreshSolarPreview', 'renderQimenBaziLink', 'renderPlate',
-    'renderSidePanel', 'renderStatus', 'setPlateActionsDisabled', 'setSideTab']) context[name] = () => {};
+    'renderSidePanel', 'renderQimenInfo', 'renderStatus', 'setPlateActionsDisabled', 'setSideTab', 'presentQimenLocation', 'setQimenLocationPanel', 'syncQimenSolarFields', 'qimenRestoreCalendar']) context[name] = () => {};
   vm.createContext(context);
-  vm.runInContext(functions(html, ['getQuestionType', 'getQuestionTypeLabel', 'getPersonName',
+  vm.runInContext(functions(html, ['qimenRiskQuestion', 'getQuestionType', 'getQuestionTypeLabel', 'getPersonName',
     'getAiModeLabel', 'getUseGodHints', 'useQuestionTemplate', 'loadHistory', 'renderRecordList', 'analyzeWithAI']), context);
   context.useQuestionTemplate('wealth');
   assert.equal(element('question').value, '财务事务：这件事我需要注意什么、可以怎样理清思路？');
@@ -60,6 +60,10 @@ async function checkQimen() {
   context.loadHistory(1, 'saved');
   assert.equal(element('questionType').value, 'general');
   assert.equal(context.getQuestionTypeLabel(context.getQuestionType()), '综合');
+  assert.equal(context.aiHistory[0].a, '不应发给模型的旧答');
+  element('question').value='本轮改问通用计划';
+  await context.analyzeWithAI();
+  assert.doesNotMatch(JSON.stringify(sent), /旧健康问题样本|不应发给模型的旧答/);
   context.renderRecordList('saved');
   assert.ok(element('historyList').innerHTML.includes('[综合]'));
   assert.doesNotMatch(element('historyList').innerHTML, /健康疾病/);
@@ -75,9 +79,9 @@ async function checkLiuyao() {
   const sent = [];
   const context = {
     LiuyaoEngine: engine, LiuyaoVerdict: verdict, LiuyaoUseGod: useGod, currentPlate: plate,
-    activeUseGod: () => selected, currentVerdict: null, aiRequestSeq: 0,
+    activeUseGod: () => selected, currentVerdict: null, aiRequestSeq: 0, liuyaoPending: null,
     document: { getElementById: id => nodes.get(id) },
-    TOPIC_LABELS: {},
+    TOPIC_LABELS: {}, clearInterval() {}, setInterval() { return 1; }, syncLiuyaoAiControls() {}, refreshLiuyaoConversation() {}, setPlateFocus() {}, resizeLiuyaoAi() {}, collapsedLiuyaoTurns: new Set(), formatIso: String,
     esc: String, nl: String, setStatus() {}, persistCurrent: () => true, renderPlate() {},
     useGodSnapshotKey: item => String(item.position) + '|' + String(item.relative),
     DeepSeekClient: { async requestFinal(options) {
@@ -88,7 +92,7 @@ async function checkLiuyao() {
   context.window = context;
   vm.createContext(context);
   vm.runInContext(functions(html, ['verdictCategory', 'computeVerdict', 'isHighRiskQuestion', 'renderVerdict',
-    'renderVerdictDetails', 'renderAiHistory', 'buildAiKernelContext', 'aiPlateContext', 'symbolicAiAnswer',
+    'renderVerdictDetails', 'cleanLiuyaoAnswer', 'liuyaoTurnKey', 'renderAiHistory', 'buildAiKernelContext', 'aiPlateContext', 'symbolicAiAnswer',
     'validateLiuyaoAiAnswer', 'analyzeWithAI']), context);
   for (const question of ['这场官司能赢吗', '我女儿的病情会好吗', '能不能怀上', '这次投资能赚钱吗']) {
     assert.equal(verdict.isHighRisk(question), true, question);
@@ -98,7 +102,7 @@ async function checkLiuyao() {
     assert.ok(context.renderVerdict().includes(verdict.highRiskNotice));
     assert.doesNotMatch(context.renderVerdictDetails(), /可能较大|多半能成|D[1-9]|总分/);
     const kernel = context.buildAiKernelContext();
-    assert.equal(kernel.ruleVerdict, null);
+    assert.ok(!kernel.ruleVerdict);
     assert.doesNotMatch(context.aiPlateContext(kernel), /ruleVerdict|scores|arbitration|规则初断|可能较大|多半能成/);
     assert.equal(context.validateLiuyaoAiAnswer('能赢，一定成功', kernel).valid, false);
     assert.equal(context.validateLiuyaoAiAnswer('{"evidenceIds":["V01"]}', kernel).valid, false);
@@ -139,9 +143,11 @@ async function checkConsent() {
   const dialogs = [];
   let sends = 0;
   let accept = true;
+  const messages = [{ role: 'user', content: '合成盘面说明' }];
   function loadPage() {
     const footers = [];
     const context = {
+      TextEncoder, AbortController,
       document: { readyState: 'complete', createElement: () => ({}), head: { appendChild() {} }, body: { appendChild(item) { footers.push(item); } } },
       localStorage: { getItem: key => storage.get(key) || null, setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) },
       confirm: message => { dialogs.push(message); return accept; },
@@ -159,23 +165,23 @@ async function checkConsent() {
     return context;
   }
   for (const page of pages) {
-    assert.ok(read(page).includes('site-notice.js?v=20261105.2'));
-    await loadPage().DeepSeekClient.requestFinal({});
+    assert.match(read(page), /assets\/dist\/(?:shared|liuyao)-boot\.bundle\.js/);
+    await loadPage().DeepSeekClient.requestFinal({ messages });
   }
   assert.equal(dialogs.length, 1);
   assert.equal(sends, 5);
-  await loadPage().DeepSeekClient.requestFinal({ includeDiary: true });
-  await loadPage().DeepSeekClient.requestFinal({ includeDiary: true });
+  await loadPage().DeepSeekClient.requestFinal({ messages, includeDiary: true });
+  await loadPage().DeepSeekClient.requestFinal({ messages, includeDiary: true });
   assert.equal(dialogs.length, 2);
   assert.ok(dialogs[1].includes('将同时发送所勾选的日记内容'));
   storage.clear(); dialogs.length = 0;
-  await loadPage().DeepSeekClient.requestFinal({ includeDiary: true });
+  await loadPage().DeepSeekClient.requestFinal({ messages, includeDiary: true });
   assert.equal(dialogs.length, 1);
   assert.ok(dialogs[0].includes('盘面和问题将发送至 DeepSeek'));
   assert.ok(dialogs[0].includes('将同时发送所勾选的日记内容'));
   storage.clear(); accept = false;
   const before = sends;
-  await assert.rejects(loadPage().DeepSeekClient.requestFinal({ includeDiary: true }), /已取消发送/);
+  await assert.rejects(loadPage().DeepSeekClient.requestFinal({ messages, includeDiary: true }), /已取消发送/);
   assert.equal(sends, before);
   assert.equal(storage.size, 0);
   console.log('PASS P0-7 shared cross-page consent, diary scope, combined dialog and denial without network');
@@ -193,7 +199,7 @@ async function main() {
   const visibleFiles = fs.readdirSync('.').filter(file => /\.(html|js)$/.test(file) && !file.startsWith('check-'));
   for (const file of visibleFiles) assert.doesNotMatch(read(file), /财运投资|得失风险|健康疾病|预测线索|不收集个人信息/, file);
   assert.ok(read('daily.html').includes('盘面线索与实际日记同轴呈现'));
-  assert.equal((read('daily.html').match(/includeDiary:selected.length>0/g) || []).length, 2);
+  assert.equal((read('daily.html').match(/includeDiary:\s*selected.length\s*>\s*0/g) || []).length, 1);
   assert.doesNotMatch(read('daily.html'), /PRIVACY_ACK_STORAGE/);
   assert.deepEqual(Object.values(verdict.labels), ['支持条件较多', '支持与制约并存', '制约较重，存在生扶条件', '制约条件较多', '条件交错', '条件交错，待核对时序']);
   await checkQimen();

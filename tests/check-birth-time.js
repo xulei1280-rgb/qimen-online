@@ -1,17 +1,18 @@
 'use strict';
+const repoRoot = require('node:path').resolve(__dirname, '..');
 // Historical-clock normalization and the two actual engines; no personal records or AI.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { execFileSync } = require('node:child_process');
-const time = require('./birth-time.js');
+const time = require('../birth-time.js');
 global.self = global;
-const iztro = require('./vendor/iztro/2.5.8/iztro.min.js');
-const ziwei = require('./ziwei-engine.js');
+const iztro = require('../vendor/iztro/2.5.8/iztro.min.js');
+const ziwei = require('../ziwei-engine.js');
 const context = vm.createContext({ console });
-for (const file of ['qimen.js', 'birth-time.js', 'bazi-engine.js']) {
-  vm.runInContext(fs.readFileSync(path.join(__dirname, file), 'utf8'), context, { filename: file });
+for (const file of ['qimen.js', 'birth-time.js', 'bazi-shensha.js', 'bazi-engine.js']) {
+  vm.runInContext(fs.readFileSync(path.join(repoRoot, file), 'utf8'), context, { filename: file });
 }
 const bazi = context.BaziEngine;
 const plain = value => JSON.parse(JSON.stringify(value));

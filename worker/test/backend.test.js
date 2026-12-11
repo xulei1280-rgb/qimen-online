@@ -25,7 +25,7 @@ function fixture(t, fetchImpl) {
   }
   async function request(path, { token, body, method = 'POST', origin = env.ALLOWED_ORIGIN, ip = '1.2.3.4', settings = env } = {}) {
     const response = await service.handle(new Request('https://api.test' + path, { method,
-      headers: { ...(origin ? { Origin: origin } : {}), 'CF-Connecting-IP': ip, ...(token ? { Authorization: 'Bearer ' + token } : {}), 'Content-Type': 'application/json' },
+      headers: { ...(origin ? { Origin: origin } : {}), ...(ip ? { 'CF-Connecting-IP': ip } : {}), ...(token ? { Authorization: 'Bearer ' + token } : {}), 'Content-Type': 'application/json' },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }) }), settings);
     return { response, body: await response.json().catch(() => null) };
   }
@@ -117,10 +117,11 @@ test('CORS精确匹配，预检/错误有允许来源头', async t => {
 test('消息/体积/参数校验，固定模型/地址、服务端追加风险约束且仅用站长认证', async t => {
   for (const body of [{ ...chat, model: 'evil' }, { ...chat, url: 'https://evil' }, { ...chat, max_tokens: 4097 }, { messages: [{ role: 'tool', content: 'x' }] }, { messages: Array(41).fill({ role: 'user', content: 'x' }) }, { messages: [{ role: 'user', content: 'a'.repeat(24001) }] }]) assert.throws(() => validateChat(body));
   let upstream;
-  const f = fixture(t, async (url, init) => { upstream = { url, init }; return Response.json({ choices: [{ message: { content: 'answer' } }] }); }), id = f.identity();
-  await f.request('/api/chat', { token: id.token, body: chat });
+  const f = fixture(t, async (url, init) => { upstream = { url, init }; return Response.json({ id: 'internal', usage: { billed: 123 }, choices: [{ hidden: true, message: { content: 'answer', extra: 'internal' } }] }); }), id = f.identity();
+  const answer = await f.request('/api/chat', { token: id.token, body: chat });
+  assert.deepEqual(answer.body, { choices: [{ finish_reason: 'stop', message: { content: 'answer' } }] });
   assert.equal(upstream.url, 'https://api.deepseek.com/v1/chat/completions'); assert.equal(upstream.init.headers.Authorization, 'Bearer ' + env.DEEPSEEK_API_KEY);
-  const body = JSON.parse(upstream.init.body); assert.equal(body.model, 'deepseek-v4-flash'); assert.match(body.messages[0].content, /不判断成败/);
+  const body = JSON.parse(upstream.init.body); assert.equal(body.model, 'deepseek-flash'); assert.deepEqual(body.thinking, { type: 'disabled' }); assert.equal(body.max_tokens, 4096); assert.ok(upstream.init.signal instanceof AbortSignal); assert.match(body.messages[0].content, /不判断成败/);
   const large = await f.request('/api/chat', { token: id.token, body: { messages: [{ role: 'user', content: '字'.repeat(24000) }] } }); assert.equal(large.response.status, 413);
 });
 test('反馈白名单、空内容、长度和每IP每天10条；保存失败不占日额', async t => {
@@ -398,4 +399,107 @@ test('乱序回调重算付款链；退款后上游退次不会复活权益；�
   assert.ok(queried.includes('trade-2'));
   assert.equal(f.db.raw.prepare('SELECT expires_at FROM credentials').get().expires_at, 0);
   assert.equal(f.db.raw.prepare("SELECT status FROM orders WHERE out_trade_no='trade-2'").get().status, 'refunded');
+});
+
+test('2A：429 与非过滤空答退款，封顶后不误报；正常、过滤与其它 4xx 保持扣次', async t => {
+  let state, calls = 0;
+  const f = fixture(t, async () => {
+    calls++;
+    return Response.json(state.payload, { status: state.status });
+  });
+  const { token, credential } = f.identity(true);
+  const examples = [
+    [429, '', '', 503, null, 0],
+    [200, 'length', '  ', 200, true, 0],
+    [200, 'insufficient_system_resource', '', 200, true, 0],
+    [200, 'stop', '', 200, false, 1],
+    [200, 'content_filter', '', 200, null, 2],
+    [200, 'stop', '完整回答', 200, null, 3],
+    [400, '', '', 502, null, 4]
+  ];
+  for (const [status, reason, content, expectedStatus, refunded, used] of examples) {
+    state = { status, payload: { secret: 'private', choices: [{ finish_reason: reason, message: { content, reasoning_content: 'private thoughts' } }] } };
+    const before = calls;
+    const { response, body } = await f.request('/api/chat', { token, body: chat });
+    assert.equal(calls, before + 1);
+    assert.equal(response.status, expectedStatus);
+    assert.equal(body.refunded ?? null, refunded);
+    assert.doesNotMatch(JSON.stringify(body), /private/);
+    if (status === 429) {
+      assert.equal(body.error.code, 'upstream_busy');
+      assert.match(body.error.message, /每天最多 3 次/);
+    }
+    if (status === 200 && refunded === true) assert.equal(body.choices[0].message.content, '');
+    assert.equal(f.db.raw.prepare('SELECT used FROM orders WHERE credential=?').get(credential).used, used);
+    f.advance();
+  }
+  assert.equal(count(f.db, 'refund', credential), 3);
+});
+
+const quotaRequest = (f, token, options) => f.request('/api/quota', { method: 'GET', token, ...options });
+
+test('额度快照排除过期和耗尽包，退款已耗尽续期包后仅缩短到期', async t => {
+  const f = fixture(t), id = f.identity();
+  const add = async (index, offset) => {
+    const ref = linked(f, id, index);
+    await applyOrder(f.db, order(ref, { out_trade_no: 'quota-' + index, pay_time: (START + offset) / 1000 }), env, START);
+  };
+  await add(1, -70 * DAY);
+  await add(2, -20 * DAY);
+  await add(3, -10 * DAY);
+  f.db.raw.prepare("UPDATE orders SET used=granted WHERE out_trade_no='quota-3'").run();
+  f.db.raw.prepare("UPDATE orders SET used=10 WHERE out_trade_no='quota-2'").run();
+  const query = await quotaRequest(f, id.token);
+  assert.equal(query.response.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(query.body, { paid_remaining: 140, expires_at: START + 40 * DAY, has_paid: true, free_daily_limit: 5,
+    free_lifetime_limit: 100, free_lifetime_remaining: 100, free_today_personal_remaining: 5, free_today_remaining: 5, free_pool_limited: false });
+  f.db.raw.prepare("UPDATE orders SET status='refunded' WHERE out_trade_no='quota-3'").run();
+  const after = (await quotaRequest(f, id.token)).body;
+  assert.equal(after.paid_remaining, 140);
+  assert.equal(query.body.expires_at - after.expires_at, MONTH);
+  f.advance(10 * DAY);
+  assert.equal((await quotaRequest(f, id.token)).body.expires_at, 0, 'expires_at equal to now is expired');
+  assert.equal(f.db.raw.prepare('SELECT COUNT(*) n FROM attempts').get().n, 0, 'quota never reserves an attempt');
+});
+
+test('额度使用北京时间日桶，区分个人余量、IP及全站池', async t => {
+  const f = fixture(t), id = f.identity(), ip = hash('1.2.3.4');
+  f.db.raw.prepare('UPDATE credentials SET free_used=98 WHERE hash=?').run(id.credential);
+  seed(f.db, 'credential', id.credential, 4, 5);
+  seed(f.db, 'ip', ip, 20, 20);
+  let view = (await quotaRequest(f, id.token)).body;
+  assert.deepEqual([view.free_lifetime_remaining, view.free_today_personal_remaining, view.free_today_remaining, view.free_pool_limited], [2, 1, 0, true]);
+  f.db.raw.prepare("UPDATE buckets SET used=19 WHERE scope='ip'").run();
+  view = (await quotaRequest(f, id.token)).body;
+  assert.deepEqual([view.free_today_remaining, view.free_pool_limited], [1, false]);
+  seed(f.db, 'site', '*', 300, 300);
+  view = (await quotaRequest(f, id.token)).body;
+  assert.deepEqual([view.free_today_remaining, view.free_pool_limited], [0, true]);
+  assert.equal((await quotaRequest(f, f.identity(true).token)).body.free_pool_limited, false);
+  f.advance(resetAt(START) - f.now());
+  view = (await quotaRequest(f, id.token)).body;
+  assert.deepEqual([view.free_lifetime_remaining, view.free_today_personal_remaining, view.free_today_remaining, view.free_pool_limited], [2, 2, 2, false]);
+});
+
+test('额度预检先于 IP，IP 先于鉴权，凭证限频跨 IP 生效', async t => {
+  const f = fixture(t), id = f.identity();
+  const preflight = await quotaRequest(f, null, { method: 'OPTIONS', ip: null });
+  assert.equal(preflight.response.status, 204);
+  assert.equal(preflight.response.headers.get('access-control-allow-origin'), env.ALLOWED_ORIGIN);
+  assert.equal(preflight.response.headers.get('cache-control'), 'no-store');
+  assert.equal((await quotaRequest(f, id.token, { origin: 'https://unrelated.test' })).response.status, 403);
+  assert.equal((await quotaRequest(f, id.token, { ip: null })).response.status, 400);
+  const invalid = 'f'.repeat(64);
+  for (let i = 0; i < 60; i++) {
+    const result = await quotaRequest(f, invalid);
+    assert.equal(result.response.status, 401);
+    assert.equal(result.body.error.code, 'invalid_credential');
+  }
+  const block = await quotaRequest(f, id.token);
+  assert.equal(block.response.status, 429);
+  assert.ok(block.response.headers.has('retry-after'));
+  for (let i = 0; i < 30; i++) assert.equal((await quotaRequest(f, id.token, { ip: '198.51.100.' + i })).response.status, 200);
+  const blockCredential = await quotaRequest(f, id.token, { ip: '198.51.100.210' });
+  assert.equal(blockCredential.response.status, 429);
+  assert.equal(blockCredential.response.headers.get('cache-control'), 'no-store');
 });

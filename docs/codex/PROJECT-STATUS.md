@@ -25,6 +25,12 @@ Use a dedicated module worktree when work must happen in parallel.
 
 ## Active Handoff
 
+### Stage 11 双层发布 — 2026-12-12
+
+- 自用版源基线：`2d6c940`。打赏版及 Pages 回滚锚点：`2401191`。
+- Worker 已先部署并通过线上冒烟。`qimen-api` 旧版本：`9e2f303e-6325-4b56-824b-c52272bb85be`，新版本：`950be16a-18b0-4b7a-a2f3-9944d4bf6a6b`。已核查额度接口预检、未带凭证 401 和旧首页兼容，未执行 D1 schema 或 migration。
+- 复用签收卡 `c8a959` 的验收：smoke 19/19、Worker 60/60、隔离 Edge 29/29、视觉补修复验通过。发布后按本提交 SHA 核对 Pages 五页及九个 `20261212.11b` 资源。
+
 ### P1 Ziwei Input Overflow — 2026-11-06
 
 - 仅修改紫微输入布局：日期/时间明确 `border-box` 与 100% 宽度，表单子项及嵌套字段允许收缩，420px 以下网格采用 `minmax(0,1fr)`；CSS 缓存更新为 `20261106.2`。排盘与功能未改。

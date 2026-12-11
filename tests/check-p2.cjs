@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
-const read = file => fs.readFileSync(path.join(__dirname, file), 'utf8');
+const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 const source = read('site-analytics.js');
 const events = ['排盘完成', 'AI 解读调用', '反馈提交', '点击打赏', '打赏建单成功', '打赏建单失败', '打赏到账'];
 const pages = ['index.html', 'bazi.html', 'liuyao.html', 'ziwei.html', 'daily.html'];
@@ -42,14 +42,14 @@ async function main() {
     assert.equal((html.match(/rel="canonical"/g) || []).length, 1);
     assert.ok(html.includes('<link rel="canonical" href="' + canonical + '">'));
     assert.equal((html.match(/src="site-analytics\.js\?v=/g) || []).length, 1);
-    assert.ok(html.indexOf('src="site-analytics.js?') < html.indexOf('src="deepseek-client.js?'));
+    assert.ok(html.indexOf('src="site-analytics.js?') < html.search(/src="assets\/dist\/(?:shared|liuyao)-boot\.bundle\.js/));
     const description = html.match(/<meta name="description" content="([^"]+)"/);
     assert.ok(description && [...description[1]].length <= 80);
     const handler = read(page === 'ziwei.html' ? 'ziwei-page.js' : page);
     assert.equal((handler.match(/SiteAnalytics\.track\(['"]排盘完成['"]\)/g) || []).length, 1, page + ' 排盘成功事件');
   }
   const unknown = load(true, 'other.html'); unknown.context.SiteAnalytics.track(events[0]); assert.equal(unknown.sent.length, 0);
-  assert.ok(read('deepseek-client.js').includes("path === '/api/chat' && root.SiteAnalytics"));
+  assert.ok(read('deepseek-client.js').includes("root.SiteAnalytics"));
   assert.ok(read('deepseek-client.js').includes("root.SiteAnalytics.track('AI 解读调用')"));
   assert.ok(read('site-service.js').includes("window.SiteAnalytics.track('反馈提交')"));
   assert.ok(read('site-service.js').includes("window.SiteAnalytics.track('点击打赏')"));

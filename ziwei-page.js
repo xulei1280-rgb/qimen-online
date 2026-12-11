@@ -4,7 +4,6 @@
   const engine = window.ZiweiEngine;
   const pad = (value) => String(value).padStart(2, '0');
   const STORAGE_KEY = "ziwei_records_v1";
-  const THEME_STORAGE_KEY = "ziwei_theme_v1";
   const DENSITY_STORAGE_KEY = "ziwei_density_v1";
   const AI_MODEL = window.DeepSeekClient.MODEL;
   const BRANCH_ORDER = ["巳", "午", "未", "申", "酉", "戌", "亥", "子", "丑", "寅", "卯", "辰"];
@@ -35,8 +34,8 @@
   });
   const AI_STYLE_GUIDES = Object.freeze({
     brief: ["简断", "正文尽量控制在 500 字以内，先给主线，重点清楚，不逐星展开。"],
-    detail: ["详断", "正文约 800–1200 字，围绕重点展开成立依据、制约条件和现实建议；六个标题保持不变，各段可按需要展开，不受简断的句数限制。"],
-    conclusion: ["只看结论", "正文尽量控制在 300 字以内；六个标题仍保留，每段只写核心结论或行动建议，最后保留可核对的依据。"],
+    detail: ["详断", "正文约 800–1200 字，围绕重点展开成立依据、制约条件和现实建议；可按实际问题分段，重点可充分展开。"],
+    conclusion: ["只看结论", "正文尽量控制在 300 字以内；直说核心结论或行动建议。"],
     palaces: ["逐宫细断", "先总论，再在“重点关注”中按十二宫逐宫简述并合参三方四正，不逐星套话；其余段落提炼共性，正文尽量控制在 1500 字以内。"],
     timing: ["运限重点", "以已提供的大限和指定流年为重点，说明阶段主线、触发条件、机会和风险；缺少流月、流日证据时不得推断具体月份、日期或必然应期。正文尽量控制在 800 字以内。"],
   });
@@ -48,35 +47,18 @@
   function aiStyleLabel(value) {
     return AI_STYLE_GUIDES[normalizeAiStyle(value)][0];
   }
-  // 2026-11-02 白话五段 + 依据：正文给完全不懂紫微的人看，证据编号只集中在最后的“依据”里。
   const REQUIRED_AI_SECTIONS = Object.freeze(["一句话总结", "重点关注", "顺的地方", "要留意的", "建议怎么做", "依据"]);
-  const AI_BODY_SECTIONS = Object.freeze(REQUIRED_AI_SECTIONS.slice(0, 5));
-  const LOCATIONS = [
-    { preset: true, name: "云南省 昆明市", aliases: ["昆明", "云南昆明", "kunming"], lat: 25.0389, lng: 102.7183 },
-    { preset: true, name: "云南省 曲靖市 麒麟区", aliases: ["曲靖", "麒麟", "麒麟区", "曲靖麒麟"], lat: 25.4951, lng: 103.8050 },
-    { preset: true, name: "云南省 曲靖市 师宗县", aliases: ["师宗", "师宗县"], lat: 24.8222, lng: 103.9936 },
-    { preset: true, name: "北京市", aliases: ["北京", "beijing"], lat: 39.9042, lng: 116.4074 },
-    { preset: true, name: "上海市", aliases: ["上海", "shanghai"], lat: 31.2304, lng: 121.4737 },
-    { preset: true, name: "广东省 广州市", aliases: ["广州", "guangzhou"], lat: 23.1291, lng: 113.2644 },
-    { name: "广东省 深圳市", aliases: ["深圳", "shenzhen"], lat: 22.5431, lng: 114.0579 },
-    { name: "四川省 成都市", aliases: ["成都", "chengdu"], lat: 30.5728, lng: 104.0668 },
-    { name: "重庆市", aliases: ["重庆", "chongqing"], lat: 29.563, lng: 106.5516 },
-    { name: "湖北省 武汉市", aliases: ["武汉", "wuhan"], lat: 30.5928, lng: 114.3055 },
-    { name: "浙江省 杭州市", aliases: ["杭州", "hangzhou"], lat: 30.2741, lng: 120.1551 },
-    { name: "江苏省 南京市", aliases: ["南京", "nanjing"], lat: 32.0603, lng: 118.7969 },
-    { name: "陕西省 西安市", aliases: ["西安", "xian"], lat: 34.3416, lng: 108.9398 },
-    { name: "贵州省 贵阳市", aliases: ["贵阳", "guiyang"], lat: 26.647, lng: 106.6302 },
-  ];
+  let locationRequest = 0;
   const SYSTEM_PROMPT = [
     "你是紫微斗数盘面解读助手。你只能解释用户提供的冻结盘面，以及用户已经选择时才提供的冻结运限；不能自行安星、修改宫位、推算未提供的字段或补造证据。",
     "本盘固定 iztro default（以《紫微斗数全书》为基础）的四化、亮度与安星规则；不得混入中州派或其他门派表格。",
     "紫微用于观察整张命盘：用户可以同时询问全盘或多个生活领域，不得套用六爻的一事一问限制。分析模式只是观察重点，不是排他范围。",
     "先抓主线再展开：本命定基础；提供运限时，再以大限定阶段、流年看触发。优先三方四正、六组对宫轴、星曜组合、亮度、四化和辅煞关系，不得逐宫流水账或逐星套话。",
-    "每次回答必须严格使用六个二级标题，顺序固定：『## 一句话总结』『## 重点关注』『## 顺的地方』『## 要留意的』『## 建议怎么做』『## 依据』。",
-    "读者完全不懂紫微斗数：用直白口语短句。『一句话总结』只写一句；『重点关注』写已选流年（或用户所问）的重点；其余每段 2–3 句。少用术语，必须用时在括号里用几个字解释，例如：化忌（容易操心、放不下的地方）。不要逐宫流水账，不要用加粗、表格或多级列表。",
-    "前五段正文里不得出现任何证据编号。所有证据编号只写在最后『## 依据』里，用英文方括号，每段一行，格式照抄下面的样子（编号换成证据目录里真实存在的）：\n## 依据\n- 一句话总结：[P01] [N01]\n- 重点关注：[D02] [Y03] [P05]\n- 顺的地方：[P07] [R01]\n- 要留意的：[P04] [Y05]\n- 建议怎么做：[N01]\n已选运限时，依据里要同时出现大限（D 开头）和流年（Y 开头）编号，最好写在“重点关注”这一行。只能引用证据目录中真实存在的编号。",
-    "『顺的地方』与『要留意的』必须同时有内容并各有依据，不能把禄权科一概视为吉，也不能把忌煞一概视为凶。重点先在内部按『成立依据—制约条件—运限触发』核对，再用白话写出；没有运限时只解释本命条件。使用传统格局名称时必须核对成立条件与破格因素，证据不足只描述星曜组合，不强行定格。四化是星曜的属性，必须连同化星及所在宫位理解，不能当成独立星曜。",
-    "『建议怎么做』给可执行的现实建议，最后一句提醒这是传统解读、需要结合现实验证，不是确定会发生的事。",
+    "直接回答问题，首答可按需要分段，追问只展开当前问题。",
+    "读者完全不懂紫微斗数：用直白口语短句。首答先给主线；追问只讲用户正在问的重点。少用术语，必须用时在括号里用几个字解释，例如：化忌（容易操心、放不下的地方）。不要逐宫流水账，不要用加粗、表格或多级列表。",
+    "在内部核对冻结证据；正文不用列证据编号，不另写依据清单。",
+    "同时核对支持与制约，不能把禄权科一概视为吉，也不能把忌煞一概视为凶。重点先在内部按『成立依据—制约条件—运限触发』核对，再用白话写出；没有运限时只解释本命条件。使用传统格局名称时必须核对成立条件与破格因素，证据不足只描述星曜组合，不强行定格。四化是星曜的属性，必须连同化星及所在宫位理解，不能当成独立星曜。",
+    "『建议怎么做』按问题给可执行的现实建议。",
     "若证据不足，直接说证据不足。不得声称科学证实、权威定论、必然吉凶，不替代医疗、法律、投资等专业意见。",
     "不要尝试推断或索要姓名、经度、原始出生日期和原始出生时间。",
   ].join("\n");
@@ -91,38 +73,26 @@
     currentRecordId: null,
     records: [],
     storageError: "",
+    storageReadError: "",
     selectedLocation: null,
-    theme: "light",
     density: "clear",
     chartZoom: 1,
     collapsedTurns: new Set(),
+    aiPendingRequest: null,
   };
 
   const $ = (id) => document.getElementById(id);
   const elements = {
     birthForm: $("birthForm"),
-    themeLight: $("themeLight"),
-    themeDark: $("themeDark"),
     densityClear: $("densityClear"),
     densityPro: $("densityPro"),
     personLabel: $("personLabel"),
-    solarFields: $("solarFields"),
-    lunarFields: $("lunarFields"),
-    solarDate: $("solarDate"),
-    lunarYear: $("lunarYear"),
-    lunarMonth: $("lunarMonth"),
-    lunarDay: $("lunarDay"),
-    isLeapMonth: $("isLeapMonth"),
-    birthTime: $("birthTime"),
     longitudeField: $("longitudeField"),
     longitude: $("longitude"),
     locationTrigger: $("locationTrigger"),
     locationPanel: $("locationPanel"),
     locationSearch: $("locationSearch"),
     locationList: $("locationList"),
-    customLocationName: $("customLocationName"),
-    customLongitude: $("customLongitude"),
-    useCustomLocation: $("useCustomLocation"),
     birthLocationDisplay: $("birthLocationDisplay"),
     birthLocationCoord: $("birthLocationCoord"),
     solarPreview: $("solarPreview"),
@@ -149,6 +119,10 @@
     aiStyle: $("aiStyle"),
     aiPresetQuestions: $("aiPresetQuestions"),
     aiQuestion: $("aiQuestion"),
+    aiFollowup: $("aiFollowup"),
+    aiFollowupQuestion: $("aiFollowupQuestion"),
+    btnAiFollowup: $("btnAiFollowup"),
+    aiPending: $("ziweiAiPending"),
     askAi: $("askAi"),
     aiState: $("aiState"),
     recordSearch: $("recordSearch"),
@@ -193,16 +167,6 @@
     } catch (_) {
       return false;
     }
-  }
-
-  function applyTheme(value, persist) {
-    const theme = normalizeDisplayPreference(value, ["light", "dark"], "light");
-    state.theme = theme;
-    document.documentElement.dataset.theme = theme;
-    elements.themeLight.setAttribute("aria-pressed", String(theme === "light"));
-    elements.themeDark.setAttribute("aria-pressed", String(theme === "dark"));
-    if (persist) writeDisplayPreference(localStorage, THEME_STORAGE_KEY, theme);
-    return theme;
   }
 
   function applyDensity(value, persist) {
@@ -319,6 +283,7 @@
   }
 
   function setStatus(message, kind) {
+    if (state.storageReadError) { message = state.storageReadError; kind = "error"; }
     elements.statusBanner.textContent = message;
     elements.statusBanner.className = `notice${kind ? ` ${kind}` : ""}`;
   }
@@ -340,40 +305,85 @@
   }
 
   function selectLocation(location, markDirty = true) {
+    locationRequest++;
     state.selectedLocation = location ? {
       name: String(location.name || "自定义地点"),
       lng: Number(location.lng),
       lat: location.lat == null ? null : Number(location.lat),
     } : null;
     elements.longitude.value = state.selectedLocation ? String(state.selectedLocation.lng) : "";
-    elements.birthLocationDisplay.textContent = state.selectedLocation?.name || "尚未选择";
-    elements.birthLocationCoord.textContent = locationCoordText(state.selectedLocation);
+    renderBirthLocationLabel();
     elements.locationPanel.hidden = true;
     elements.locationTrigger.setAttribute("aria-expanded", "false");
-    renderLocations();
+    if (markDirty && state.selectedLocation && window.SharedBirthProfiles) {
+      window.SharedBirthProfiles.rememberLocation(localStorage, state.selectedLocation);
+    }
+    renderRecentLocation();
     refreshSolarPreview();
     if (markDirty) markBirthDirty();
   }
 
-  function renderLocations() {
-    const query = elements.locationSearch.value.trim().toLowerCase();
-    const matches = LOCATIONS.filter((location) => {
-      if (!query) return location.preset;
-      return location.name.toLowerCase().includes(query) || location.aliases.some((alias) => alias.toLowerCase().includes(query));
-    });
-    elements.locationList.innerHTML = matches.length ? matches.map((location) => {
-      const selected = state.selectedLocation?.name === location.name && Number(state.selectedLocation?.lng) === location.lng;
-      return `<button class="location-option" type="button" role="option" aria-current="${selected}" data-location-name="${escapeHtml(location.name)}"><strong>${escapeHtml(location.name)}</strong><span>${escapeHtml(locationCoordText(location))}</span></button>`;
-    }).join("") : '<div class="privacy-note">没有匹配地点，可使用下方自定义经度。</div>';
-    elements.locationList.querySelectorAll("[data-location-name]").forEach((button) => {
-      button.addEventListener("click", () => selectLocation(LOCATIONS.find((location) => location.name === button.dataset.locationName)));
-    });
+  function renderBirthLocationLabel() {
+    const place = state.selectedLocation;
+    elements.birthLocationDisplay.textContent = place?.name || (state.snapshot ? "尚未选择" : "请选择出生地（省 / 市 / 县区）");
+    elements.birthLocationDisplay.classList.toggle("zw-location-placeholder", !place);
+    elements.birthLocationCoord.textContent = locationCoordText(place);
+    elements.birthLocationCoord.hidden = !place && !state.snapshot;
   }
 
-  function customLocationFromValues(name, longitude) {
-    const lng = Number(longitude);
-    if (!Number.isFinite(lng) || lng < -180 || lng > 180) throw new Error("请输入 -180 到 180 之间的有效经度。");
-    return { name: String(name || "自定义地点").trim() || "自定义地点", lng, lat: null };
+  function renderRecentLocation() {
+    const button = $("zwRecentLocation");
+    if (!button || !window.SharedBirthProfiles) return;
+    const recent = state.selectedLocation ? null : window.SharedBirthProfiles.recentLocation(localStorage);
+    button.hidden = !recent;
+    button.textContent = recent ? `使用上次地点：${recent.name}` : "";
+  }
+
+  function syncUnknownTime() {
+    const unknown = Boolean($("zwBirthTimeUnknown")?.checked);
+    for (const id of ["birthHour", "birthMinute", "zwBuildBirth"]) $(id).disabled = unknown;
+    $("zwUnknownNotice").hidden = !unknown;
+    if (unknown && state.pendingBirthInput) {
+      state.pendingBirthInput = null;
+      if (elements.timeConfirmDialog.open) elements.timeConfirmDialog.close();
+    }
+  }
+
+  async function renderLocations() {
+    if (elements.locationPanel.hidden) return;
+    const request = ++locationRequest;
+    let data = window.ChinaLocations;
+    if (!data) {
+      elements.locationList.textContent = "正在准备出生地搜索…";
+      try { data = await window.AssetLoader.load("locations"); }
+      catch (_) {
+        if (request === locationRequest && !elements.locationPanel.hidden) elements.locationList.textContent = "出生地搜索暂不可用，请重新打开或搜索。";
+        return;
+      }
+    }
+    if (request !== locationRequest || elements.locationPanel.hidden) return;
+    const matches = data.search(elements.locationSearch.value);
+    elements.locationList.replaceChildren();
+    if (!matches.length) {
+      const empty = document.createElement("div");
+      empty.className = "privacy-note";
+      empty.textContent = "没有匹配地点，请输入省、市或县区名重新搜索。";
+      elements.locationList.append(empty);
+    }
+    for (const location of matches) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "location-option";
+      button.setAttribute("role", "option");
+      button.setAttribute("aria-current", String(state.selectedLocation?.name === location.name && Number(state.selectedLocation?.lng) === location.lng));
+      button.dataset.locationName = location.name;
+      const title = document.createElement("strong"), coords = document.createElement("span");
+      title.textContent = location.name;
+      coords.textContent = locationCoordText(location);
+      button.append(title, coords);
+      button.addEventListener("click", () => selectLocation(location));
+      elements.locationList.append(button);
+    }
   }
 
   function normalizeStoredLocation(data) {
@@ -398,6 +408,13 @@
 
   function refreshSolarPreview() {
     const option = $("useDaylightSaving"), panel = $("daylightSavingPreview");
+    if ($("zwBirthTimeUnknown")?.checked) {
+      option.disabled = true;
+      panel.hidden = true;
+      elements.solarPreview.className = "solar-preview";
+      elements.solarPreview.textContent = "补充出生时辰后即可核对校时。";
+      return;
+    }
     try {
       const input = collectBirthInput(true);
       const original = engine.getInputClock(input);
@@ -438,10 +455,11 @@
   }
 
   function syncConditionalFields() {
-    const lunar = formValue("calendarType") === "lunar";
-    elements.solarFields.hidden = lunar;
-    elements.lunarFields.hidden = !lunar;
     elements.longitudeField.hidden = formValue("timeBasis") !== "trueSolar";
+    if (elements.longitudeField.hidden) {
+      elements.locationPanel.hidden = true;
+      elements.locationTrigger.setAttribute("aria-expanded", "false");
+    }
     refreshSolarPreview();
   }
 
@@ -450,28 +468,23 @@
     const input = {
       calendarType,
       gender: formValue("gender"),
-      time: elements.birthTime.value,
+      time: `${pad(birthDateInput.clock().hour)}:${pad(birthDateInput.clock().minute)}`,
       timeBasis: formValue("timeBasis"),
       useDaylightSaving: $("useDaylightSaving").checked,
       longitude: elements.longitude.value === "" ? null : Number(elements.longitude.value),
       confirmedTimeShift: Boolean(confirmedTimeShift),
     };
-    if (calendarType === "solar") input.date = elements.solarDate.value;
-    else {
-      input.lunarDate = {
-        year: Number(elements.lunarYear.value),
-        month: Number(elements.lunarMonth.value),
-        day: Number(elements.lunarDay.value),
-        isLeap: elements.isLeapMonth.checked,
-      };
-    }
+    if (calendarType === "solar") input.date = BirthDateInput.dateText(birthDateInput.solarDate());
+    else input.lunarDate = birthDateInput.sourceDate();
     return input;
   }
 
   function markBirthDirty() {
+    locationRequest++;
+    stopZiweiAi();
     syncConditionalFields();
-    if (!state.snapshot) return;
     state.dirtyBirth = true;
+    if (!state.snapshot) return;
     elements.inputState.textContent = "输入已修改；当前仍显示上一次命盘，请重新点击排盘。";
     elements.inputState.className = "input-state dirty";
   }
@@ -487,7 +500,7 @@
   }
 
   function aiBusy() {
-    if (!elements.askAi.disabled) return false;
+    if (!state.aiPendingRequest) return false;
     setStatus("AI 正在解读，请等待回答完成后再修改、切换或新建命盘。", "error");
     return true;
   }
@@ -498,9 +511,21 @@
 
   function buildFromForm(confirmedTimeShift) {
     if (aiBusy()) return;
-    const input = collectBirthInput(confirmedTimeShift);
+    if ($("zwBirthTimeUnknown")?.checked) {
+      syncUnknownTime();
+      $("zwBirthTimeUnknown").focus();
+      return;
+    }
+    let input;
     try {
-      if (input.timeBasis === "trueSolar" && !state.selectedLocation) throw new Error("请选择出生地点后再使用真太阳时排盘。");
+      input = collectBirthInput(confirmedTimeShift);
+      if (input.timeBasis === "trueSolar" && !state.selectedLocation) {
+        elements.locationPanel.hidden = false;
+        elements.locationTrigger.setAttribute("aria-expanded", "true");
+        renderLocations();
+        elements.locationSearch.focus();
+        throw new Error("请选择出生地点后再使用真太阳时排盘。");
+      }
       const snapshot = engine.buildNatal(input);
       const existing = currentRecord();
       const changed = existing && birthInputFingerprint(existing.natalSnapshot.input) !== birthInputFingerprint(snapshot.input);
@@ -526,7 +551,8 @@
       elements.inputState.className = "input-state";
       setStatus(saved ? "命盘已保存到本地；修改会更新同一份记录，另起一份请点击“新建命盘”。" : "命盘仅供预览，尚未保存；可点击“保存命盘”，AI 解读前也会自动保存。", "success");
       elements.chartPanel.scrollIntoView({ behavior: "smooth", block: "start" });
-      if (window.SiteAnalytics) window.SiteAnalytics.track("排盘完成");
+      if (typeof SiteAnalytics !== 'undefined') SiteAnalytics.track('排盘完成');
+      return true;
     } catch (error) {
       if (error.code === "TIME_BRANCH_CONFIRMATION_REQUIRED") {
         state.pendingBirthInput = input;
@@ -646,6 +672,7 @@
   function renderSnapshot() {
     const snapshot = state.snapshot;
     elements.emptyState.hidden = true;
+    showHomePanel("birth", true);
     elements.chartPanel.hidden = false;
     elements.detailSection.hidden = false;
     elements.lowerSection.hidden = false;
@@ -731,8 +758,24 @@
     const palace = state.snapshot.natal.palaces[state.selectedPalaceIndex];
     const allAuxiliary = [...palace.minorStars, ...palace.adjectiveStars];
     const relations = palaceRelations(state.snapshot.natal.palaces, state.selectedPalaceIndex);
+    const topics = { 命宫:"自身的性情与行事方式", 兄弟:"手足与同辈互动", 夫妻:"亲密关系中的相处", 子女:"子女、创作与付出",
+      财帛:"资源的获得与安排", 疾厄:"身体感受与生活节奏", 迁移:"外出时的处境与适应", 仆役:"朋友与合作", 交友:"朋友与合作",
+      官禄:"工作角色和做事方式", 田宅:"居住环境与安顿", 福德:"休息和内在感受", 父母:"长辈及其支持" };
+    const traits = { 紫微:"统筹", 天机:"思考与变通", 太阳:"主动表达", 武曲:"务实执行", 天同:"寻求缓和", 廉贞:"重视界线",
+      天府:"维持稳定", 太阴:"细致观察", 贪狼:"尝试与探索", 巨门:"沟通与辨析", 天相:"协调分工", 天梁:"照应和解决问题", 七杀:"果断行动", 破军:"调整和更新" };
+    const mainTraits = palace.majorStars.map(star => traits[star.name]).filter(Boolean);
+    const opposite = palaceDisplayName(relations.opposite.name);
+    const stars = [...palace.majorStars, ...allAuxiliary];
+    const changes = stars.filter(star => star.mutagen).map(star => star.name+"化"+star.mutagen);
+    const tensions = stars.filter(star => star.type === "tough").map(star => star.name);
+    const plain = `这宫主要看${topics[palace.name] || topics[palaceDisplayName(palace.name)] || "生活中的这一面"}。` +
+      (palace.majorStars.length ? `主星常从${mainTraits.join("、") || "行事特点"}这一面来理解。` :
+        `本宫没有主星，可结合对宫${opposite}的主星一起读。`) +
+      (changes.length ? `可留意${changes.join("、")}提示的变化。` : "") +
+      (tensions.length ? `${tensions.join("、")}提示有些环节较费力，可多留一点准备时间。` : "");
     elements.palaceDetail.innerHTML = `
       <p><strong>${escapeHtml(palaceDisplayName(palace.name))} · ${escapeHtml(palace.heavenlyStem + palace.earthlyBranch)}</strong>${palace.isBodyPalace ? " · 身宫所在" : ""}</p>
+      <p class="zw-palace-plain">${escapeHtml(plain)}</p>
       <div class="detail-block"><strong>三方四正</strong><div class="relation-detail">
         <div class="relation-target"><small>本宫</small><strong>${escapeHtml(palaceDisplayName(relations.target.name))} · ${escapeHtml(relations.target.earthlyBranch)}</strong></div>
         <div class="relation-opposite"><small>对宫</small><strong>${escapeHtml(palaceDisplayName(relations.opposite.name))} · ${escapeHtml(relations.opposite.earthlyBranch)}</strong></div>
@@ -740,8 +783,11 @@
         <div class="relation-career"><small>官禄位</small><strong>${escapeHtml(palaceDisplayName(relations.career.name))} · ${escapeHtml(relations.career.earthlyBranch)}</strong></div>
       </div></div>
       <div class="detail-block"><strong>十四主星</strong><div class="detail-stars">${palace.majorStars.length ? palace.majorStars.map(starDetailMarkup).join("") : "空宫"}</div></div>
-      <div class="detail-block"><strong>辅星与杂曜</strong><div class="detail-stars">${allAuxiliary.length ? allAuxiliary.map(starDetailMarkup).join("") : "无"}</div></div>
-      <div class="detail-block"><strong>运限与神煞</strong><p>大限 ${palace.decadal.range[0]}–${palace.decadal.range[1]} 虚岁 · ${escapeHtml(palace.decadal.heavenlyStem + palace.decadal.earthlyBranch)}；小限 ${escapeHtml((palace.ages || []).join("、") || "—")}；长生 ${escapeHtml(palace.changsheng12 || "—")}；博士十二神 ${escapeHtml(palace.boshi12 || "—")}；将前 ${escapeHtml(palace.jiangqian12 || "—")}；岁前 ${escapeHtml(palace.suiqian12 || "—")}。</p></div>`;
+      <div class="detail-block"><strong>大限</strong> ${palace.decadal.range[0]}–${palace.decadal.range[1]} 虚岁 · ${escapeHtml(palace.decadal.heavenlyStem + palace.decadal.earthlyBranch)}</div>
+      <details class="detail-block zw-secondary-stars"><summary>辅星、杂曜与十二神</summary>
+        <div class="detail-stars">${allAuxiliary.length ? allAuxiliary.map(starDetailMarkup).join("") : "无"}</div>
+        <p>小限 ${escapeHtml((palace.ages || []).join("、") || "—")}；长生 ${escapeHtml(palace.changsheng12 || "—")}；博士十二神 ${escapeHtml(palace.boshi12 || "—")}；将前 ${escapeHtml(palace.jiangqian12 || "—")}；岁前 ${escapeHtml(palace.suiqian12 || "—")}。</p>
+      </details>`;
   }
 
   function renderHoroscope() {
@@ -806,13 +852,20 @@
     try {
       return readRecordStorage(localStorage);
     } catch (error) {
-      state.storageError = `读取本地记录失败：${error.message}`;
+      state.storageReadError = `读取本地记录失败，已停止写入以保护原数据：${error.message}`;
+      state.storageError = state.storageReadError;
       setStatus(state.storageError, "error");
       return [];
     }
   }
 
   function saveRecords() {
+    loadRecords();
+    if (state.storageReadError) {
+      state.storageError = state.storageReadError;
+      setStatus(state.storageError, "error");
+      return false;
+    }
     try {
       writeRecordStorage(localStorage, state.records);
       state.storageError = "";
@@ -904,16 +957,18 @@
   }
 
   function localBirthData() {
+    const solar = birthDateInput.solarDate();
+    const lunar = birthDateInput.calendarType === "lunar" ? birthDateInput.sourceDate() : { year: "", month: "", day: "", isLeap: false };
     return {
       personLabel: elements.personLabel.value.trim(),
       calendarType: formValue("calendarType"),
       gender: formValue("gender"),
-      solarDate: elements.solarDate.value,
-      lunarYear: elements.lunarYear.value,
-      lunarMonth: elements.lunarMonth.value,
-      lunarDay: elements.lunarDay.value,
-      isLeapMonth: elements.isLeapMonth.checked,
-      birthTime: elements.birthTime.value,
+      solarDate: BirthDateInput.dateText(solar),
+      lunarYear: String(lunar.year),
+      lunarMonth: String(lunar.month),
+      lunarDay: String(lunar.day),
+      isLeapMonth: lunar.isLeap,
+      birthTime: `${pad(birthDateInput.clock().hour)}:${pad(birthDateInput.clock().minute)}`,
       timeBasis: formValue("timeBasis"),
       useDaylightSaving: $("useDaylightSaving").checked,
       longitude: elements.longitude.value,
@@ -921,9 +976,10 @@
     };
   }
 
+  let birthOrigin = null;
   function makeRecord(snapshot, existing = null, changed = false) {
     const now = new Date().toISOString();
-    return {
+    const record = {
       ...existing,
       schemaVersion: 1,
       id: existing?.id || randomId("ziwei"),
@@ -936,6 +992,10 @@
       updatedAt: now,
       lastOpenedAt: now,
     };
+    birthOrigin = window.SharedBirthProfiles?.validatedOrigin(localStorage, record, "ziwei", birthOrigin) || null;
+    if (birthOrigin) record.originBirthRef = birthOrigin;
+    else delete record.originBirthRef;
+    return record;
   }
 
   function createRecordIfNeeded() {
@@ -1096,16 +1156,16 @@
       evidenceCatalog: evidence.entries,
     };
     const messages = [
-      { role: "system", content: `${SYSTEM_PROMPT}\n本次输出篇幅与展开程度遵循：${styleGuide} 六个标题及证据规则始终保留，详断/逐宫细断可突破默认每段 2–3 句。方向与方式不限制用户同时询问多个生活领域。${!horoscope ? "未提供运限：即使问题要求应期，也不得推断任何未提供的大限、流年、流月或流日。" : ""}` },
+      { role: "system", content: `${SYSTEM_PROMPT}\n本次输出篇幅与展开程度遵循：${styleGuide}方向与方式不限制用户同时询问多个生活领域。${!horoscope ? "未提供运限：即使问题要求应期，也不得推断任何未提供的大限、流年、流月或流日。" : ""}` },
       { role: "user", content: `以下是按重要层级整理的冻结证据目录（JSON）。目录包含本命十二宫完整星曜、三方四正和六组对宫轴；选择运限时还包含大限、流年的完整十二宫映射、四化与流曜。不要重新排盘：\n${JSON.stringify(context)}` },
-      { role: "assistant", content: horoscope ? "我会从整张命盘提炼主线，按本命—大限—流年合参，正文用白话写，证据编号只放在最后的依据里。" : "我会只依据本命冻结证据提炼主线，不推断未提供的大限和流年；正文用白话写，证据编号只放在最后的依据里。" },
+      { role: "assistant", content: horoscope ? "我会从整张命盘提炼主线，按本命—大限—流年合参，正文用白话写，省略证据编号。" : "我会只依据本命冻结证据提炼主线，不推断未提供的大限和流年；正文用白话写，省略证据编号。" },
     ];
     for (const turn of history) {
       const priorMeta = [turn.mode ? `模式:${turn.mode}` : "", turn.style ? `解读方式:${aiStyleLabel(turn.style)}` : "", turn.horoscopeSnapshot?.targetSolarDate ? `当时目标日期:${turn.horoscopeSnapshot.targetSolarDate}` : ""].filter(Boolean).join("；");
       messages.push({ role: "user", content: `${priorMeta ? `历史追问（${priorMeta}）\n` : ""}${turn.question}` });
-      messages.push({ role: "assistant", content: `历史回答仅用于保持对话语义，不能把其中证据编号当作本次证据：\n${turn.answer.replace(/\[[A-Z]\d{2}\]/g, "")}` });
+      messages.push({ role: "assistant", content: `历史回答仅用于保持对话语义，不能把其中证据编号当作本次证据：\n${cleanZiweiAnswer(turn.answer)}` });
     }
-    messages.push({ role: "user", content: `本次分析模式：${aiModeGuide(mode, Boolean(horoscope))}\n当前查看宫位：${evidence.selectedPalace}（只是观察焦点，不限制全盘）\n${horoscope ? `已选运限：${evidence.targetDate}` : "未选择运限：只分析本命；“重点关注”须写明未提供运限，不能推断。"}\n用户问题：${question}\n请先完成内部核对，再严格按六个标题用白话输出；正文不写证据编号，编号只放在“依据”；不要复述整份数据。` });
+    messages.push({ role: "user", content: `本次分析模式：${aiModeGuide(mode, Boolean(horoscope))}\n当前查看宫位：${evidence.selectedPalace}（只是观察焦点，不限制全盘）\n${horoscope ? `已选运限：${evidence.targetDate}` : "未选择运限：只分析本命；“重点关注”须写明未提供运限，不能推断。"}\n用户问题：${question}\n请先完成内部核对，再用白话直接回答当前问题。省略证据编号，不复述整份数据。` });
     messages[messages.length - 1].content += `\n${styleGuide}`;
     return messages;
   }
@@ -1194,7 +1254,8 @@
   function renderAiPresetQuestions() {
     const questions = aiPresetQuestions(state.snapshot, state.horoscope, state.selectedPalaceIndex, elements.aiMode.value);
     const disabled = !state.snapshot || (!state.horoscope && (["decadal", "yearly"].includes(normalizeAiMode(elements.aiMode.value)) || normalizeAiStyle(elements.aiStyle.value) === "timing"));
-    elements.aiPresetQuestions.innerHTML = questions.map((question, index) => `<button type="button" data-ai-preset="${index}"${disabled ? ' disabled title="该分析模式需要先查看目标运限"' : ""}>${escapeHtml(question.replace(/[？。]$/, ""))}</button>`).join("");
+    const labels = ["全盘主线", "眼前重点", "能借力的地方", "需要留意", "该怎么做", "当前宫位"];
+    elements.aiPresetQuestions.innerHTML = questions.map((question, index) => `<button type="button" data-ai-preset="${index}"${disabled ? ' disabled title="该分析模式需要先查看目标运限"' : ""}>${escapeHtml(question.length <= 12 ? question.replace(/[？。]$/, "") : labels[index])}</button>`).join("");
     elements.aiPresetQuestions.querySelectorAll("[data-ai-preset]").forEach((button) => {
       button.addEventListener("click", () => {
         elements.aiQuestion.value = questions[Number(button.dataset.aiPreset)] || "";
@@ -1207,114 +1268,73 @@
     return window.DeepSeekClient.extractAnswer(body);
   }
 
-  // 把模型常见的格式偏差先规范化：全角括号、### / **标题** / “1. 标题”、依据里的裸编号。
   function normalizeAiAnswer(answer) {
     const headings = [...REQUIRED_AI_SECTIONS, "总论", "关键结构", "本命基础", "运限合参", "支持与制约", "现实观察", "不确定边界"];
-    const headingRe = new RegExp(`^\\s*(?:#{1,4}\\s*)?(?:\\*\\*)?\\s*(?:[一二三四五六七八九十\\d]+[.、)）]\\s*)?(?:\\*\\*)?\\s*(${headings.join("|")})(?:（[^）]*）|\\([^)]*\\))?\\s*(?:\\*\\*)?\\s*[：:]?\\s*(?:\\*\\*)?\\s*$`);
-    let inBasis = false;
-    return String(answer || "")
-      .replace(/[【［\[]\s*([NPRDY]\d{2})\s*[】］\]]/g, "[$1]")
-      .split(/\r?\n/)
-      .map((line) => {
-        const heading = line.match(headingRe);
-        if (heading) { inBasis = heading[1] === "依据"; return `## ${heading[1]}`; }
-        if (/^\s*#{1,4}\s+/.test(line)) inBasis = false;
-        return inBasis ? line.replace(/(^|[^[A-Z\d])([NPRDY]\d{2})(?![\d\]])/g, "$1[$2]") : line;
-      })
-      .join("\n");
+    return String(answer || "").replace(/[\[【［]\s*([A-Za-z]\d{2})\s*[\]】］]/g, (_, id) => "[" + id.toUpperCase() + "]")
+      .split(/\r?\n/).map(line => {
+        const match = line.trim().match(/^(?:(#{1,6})\s*|\*\*)?\s*(?:[一二三四五六七八九十\d]+[.、)）]\s*)?([^*：:]+?)\s*(?:\*\*)?\s*[：:]?$/);
+        return match && headings.includes(match[2].trim()) ? (match[1] || "##") + " " + match[2].trim() : line;
+      }).join("\n");
   }
-
-  function aiSectionBody(answer, section) {
-    const lines = String(answer).split(/\r?\n/);
-    const start = lines.findIndex((line) => new RegExp(`^#{2,3}\\s*${section}\\s*$`).test(line.trim()));
-    if (start < 0) return "";
-    const next = lines.findIndex((line, index) => index > start && /^#{2,3}\s+/.test(line.trim()));
-    return lines.slice(start + 1, next < 0 ? lines.length : next).join("\n");
+  function cleanZiweiAnswer(answer) {
+    let basisLevel = 0;
+    const lines = normalizeAiAnswer(answer).split("\n").filter(line => {
+      const heading = line.trim().match(/^(#{1,6})\s+(.+)$/);
+      if(heading && heading[2]==="依据"){basisLevel=heading[1].length;return false}
+      if(heading&&heading[1].length<=basisLevel)basisLevel=0;
+      return !basisLevel;
+    });
+    const text=lines.join("\n").replace(/[（(]\s*(?:\[[A-Z]\d{2}\][\s、，,;；]*)+[）)]/g,"")
+      .replace(/[ \t]*\[[A-Z]\d{2}\]/g,"").replace(/([；;，,、])\s*(?=[。．.])/g,"");
+    return (window.DeepSeekClient.publicText?.(text)??text).trim();
   }
-
-  // 硬性：引用不存在的编号、整篇没有任何编号 → 拒绝。其余格式/依据不全带“仅供参考”标记显示并保存，不自动重试。
   function validateAiAnswer(rawAnswer, evidence) {
     const answer = normalizeAiAnswer(rawAnswer);
-    const hardErrors = [];
-    const softErrors = [];
-    const ids = (text) => [...new Set([...String(text).matchAll(/\[([A-Z]\d{2})\]/g)].map((match) => match[1]))];
-    const basis = aiSectionBody(answer, "依据");
-    const basisFor = (section) => ids(basis.split(/\r?\n/).filter((line) => line.includes(section)).join(" "));
-    const validIds = new Set(evidence.references.map((item) => item.id));
-    const references = ids(answer);
-    const invalid = references.filter((id) => !validIds.has(id));
-    if (invalid.length) hardErrors.push(`引用了不存在的证据 ${invalid.join("、")}`);
-    if (!references.length) hardErrors.push("没有任何可核对的依据编号");
-    for (const section of REQUIRED_AI_SECTIONS) {
-      if (!new RegExp(`^##\\s*${section}\\s*$`, "m").test(answer)) softErrors.push(`缺少“${section}”`);
-    }
-    if (!aiSectionBody(answer, "一句话总结").trim()) softErrors.push("一句话总结为空");
-    if (references.length && references.length < 5) softErrors.push("可核对证据少于 5 项");
-    if (!references.some((id) => /^[NPR]/.test(id))) softErrors.push("缺少本命证据");
-    if (evidence.includesHoroscope && !references.some((id) => id.startsWith("D"))) softErrors.push("缺少大限证据");
-    if (evidence.includesHoroscope && !references.some((id) => id.startsWith("Y"))) softErrors.push("缺少流年证据");
-    if (basis && (!basisFor("顺的地方").length || !basisFor("要留意的").length)) softErrors.push("顺的地方与要留意的没有各自的依据");
-    const errors = [...hardErrors, ...softErrors];
-    return { valid: errors.length === 0, hard: hardErrors.length > 0, errors, hardErrors, softErrors, references, answer };
+    const references = [...new Set(Array.from(answer.matchAll(/\[([A-Z]\d{2})\]/g),match=>match[1]))];
+    const known = new Set(evidence.references.map(item=>item.id));
+    const unknown=references.filter(id=>!known.has(id));
+    const errors=unknown.length?["引用了不存在的证据 "+unknown.join("、")]:[];
+    if (!cleanZiweiAnswer(answer).replace(/^#+[^\n]*$/gm,"").trim()) errors.push("回答为空");
+    return {valid:!errors.length,hard:!!errors.length,errors,hardErrors:errors,references,answer};
   }
-
-  // 白话渲染：正文去掉行内证据编号（旧回答也一样），**加粗**正常显示，编号统一收进可展开的“依据”。
-  function renderAiAnswer(answer, references) {
-    const referenceMap = new Map((references || []).map((item) => [item.id, item]));
-    const cited = [];
-    const cite = (id) => { if (!cited.includes(id)) cited.push(id); };
-    const refButton = (id) => {
-      const reference = referenceMap.get(id);
-      if (!reference) return `<span class="evidence-ref static">[${escapeHtml(id)}]</span>`;
-      const label = escapeHtml(`${reference.label} ${id}`);
-      if (reference.palaceIndex == null) return `<span class="evidence-ref static" title="${label}">[${id}]</span>`;
-      return `<button class="evidence-ref" type="button" data-evidence-palace="${reference.palaceIndex}" title="定位到${label}" aria-label="定位到${label}">[${id}]</button>`;
-    };
-    const stripTags = (text) => String(text)
-      .replace(/[（(]\s*((?:\[[A-Z]\d{2}\][\s、，,;；]*)+)[）)]/g, (match, group) => { [...group.matchAll(/\[([A-Z]\d{2})\]/g)].forEach((m) => cite(m[1])); return ""; })
-      .replace(/\s*\[([A-Z]\d{2})\]/g, (match, id) => { cite(id); return ""; })
-      .replace(/\s+([；;，,。．.、])/g, "$1")
-      .replace(/([；;，,、])\s*(?=[。．.])/g, "");
-    const md = (text) => escapeHtml(stripTags(text)).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/__(.+?)__/g, "<strong>$1</strong>").replace(/\*\*/g, "");
-    const lines = String(answer).split(/\r?\n/);
-    const basisAt = lines.findIndex((line) => /^#{2,3}\s*依据\s*$/.test(line.trim()));
-    const bodyLines = basisAt < 0 ? lines : lines.slice(0, basisAt);
-    const basisLines = basisAt < 0 ? [] : lines.slice(basisAt + 1).filter((line) => line.trim());
-    const body = bodyLines.map((line) => {
-      const trimmed = line.trim();
-      if (/^(-{3,}|\*{3,})$/.test(trimmed)) return "";
-      const heading = trimmed.match(/^#{1,4}\s+(.+)$/);
-      if (heading) return `<h3>${md(heading[1].replace(/\*\*/g, ""))}</h3>`;
-      const bullet = trimmed.match(/^[-*•]\s+(.+)$/);
-      if (bullet) return `<div class="ai-answer-bullet">${md(bullet[1])}</div>`;
-      const numbered = trimmed.match(/^(\d{1,2})[.、)]\s*(.+)$/);
-      if (numbered) return `<div class="ai-answer-num"><b>${numbered[1]}</b><span>${md(numbered[2])}</span></div>`;
-      if (!trimmed) return '<span class="ai-answer-space" aria-hidden="true"></span>';
-      return `<p>${md(trimmed.replace(/^>\s*/, ""))}</p>`;
+  function renderAiAnswer(answer) {
+    const md=text=>escapeHtml(text).replace(/\*\*(.+?)\*\*/g,"<strong>$1</strong>").replace(/__(.+?)__/g,"<strong>$1</strong>").replace(/\*\*/g,"");
+    return cleanZiweiAnswer(answer).split("\n").map(line=>{
+      const trimmed=line.trim();
+      if(/^(-{3,}|\*{3,})$/.test(trimmed))return "";
+      const heading=trimmed.match(/^#{1,6}\s+(.+)$/);
+      if(heading)return "<h3>"+md(heading[1])+"</h3>";
+      const bullet=trimmed.match(/^[-*•]\s+(.+)$/);
+      if(bullet)return '<div class="ai-answer-bullet">'+md(bullet[1])+"</div>";
+      const numbered=trimmed.match(/^(\d{1,2})[.、)]\s*(.+)$/);
+      if(numbered)return '<div class="ai-answer-num"><b>'+numbered[1]+"</b><span>"+md(numbered[2])+"</span></div>";
+      return trimmed?"<p>"+md(trimmed.replace(/^>\s*/,""))+"</p>":'<span class="ai-answer-space" aria-hidden="true"></span>';
     }).join("");
-    const basisMarkup = basisLines.map((line) => {
-      const text = line.trim().replace(/^[-*•]\s+/, "");
-      [...text.matchAll(/\[([A-Z]\d{2})\]/g)].forEach((m) => cite(m[1]));
-      return `<div class="ai-basis-line">${escapeHtml(text.replace(/\*\*/g, "")).replace(/\[([A-Z]\d{2})\]/g, (match, id) => refButton(id))}</div>`;
-    }).join("");
-    if (!cited.length && !basisMarkup) return body;
-    const list = cited.map((id) => {
-      const reference = referenceMap.get(id);
-      const fact = reference?.fact ? String(reference.fact) : "";
-      return `<li>${refButton(id)}<span>${escapeHtml(reference?.label || "未知编号")}</span>${fact ? `<small>${escapeHtml(fact.length > 180 ? `${fact.slice(0, 180)}…` : fact)}</small>` : ""}</li>`;
-    }).join("");
-    return `${body}<details class="ai-basis"><summary>依据（点开核对）<small>${cited.length} 条</small></summary>${basisMarkup ? `<div class="ai-basis-map">${basisMarkup}</div>` : ""}${list ? `<ul class="ai-basis-list">${list}</ul>` : ""}</details>`;
   }
-
   async function requestAiCompletion(messages) {
-    const result = await window.DeepSeekClient.requestFinal({
-      messages,
-      maxTokens: 4096,
-    });
+    const result=await window.DeepSeekClient.requestFinal({messages, budgetMode: 'trim', maxTokens: 4096});
     return result.answer;
   }
-
-  async function askAi(question) {
+  function stopZiweiAi(request=state.aiPendingRequest) {
+    if(!request||state.aiPendingRequest!==request)return;
+    clearInterval(request.timer);state.aiPendingRequest=null;
+    elements.aiPending.hidden=true;
+    elements.askAi.disabled=false;elements.btnAiFollowup.disabled=false;
+    elements.conversation.querySelectorAll("[data-delete-turn]").forEach(button=>{button.disabled=false});
+  }
+  function showZiweiAiPhase(request,phase) {
+    if(state.aiPendingRequest!==request)return;
+    const node=elements.aiPending;
+    node.hidden=false;node.querySelector("[data-ai-phase]").textContent=phase;
+    function tick(){
+      if(state.aiPendingRequest!==request)return;
+      const seconds=Math.max(0,Math.floor((Date.now()-request.startedAt)/1000));
+      node.querySelector("time").textContent=String(Math.floor(seconds/60)).padStart(2,"0")+":"+String(seconds%60).padStart(2,"0");
+    }
+    tick();if(!request.timer)request.timer=setInterval(tick,1000);
+  }
+  window.addEventListener("pagehide",()=>stopZiweiAi());
+  async function askAi(question,request) {
     if (!state.snapshot) throw new Error("请先排出本命盘。");
     if (state.dirtyBirth) throw new Error("出生资料已修改，请先更新命盘，再进行 AI 解读。");
     const mode = normalizeAiMode(elements.aiMode.value);
@@ -1323,12 +1343,13 @@
     if (!horoscope && ["decadal", "yearly"].includes(mode)) throw new Error("当前分析模式需要先选择目标日期并点击“查看运限”。");
     if (!horoscope && style === "timing") throw new Error("“运限重点”需要先选择目标日期并点击“查看运限”。");
     const record = createRecordIfNeeded();
+    const owned=()=>state.aiPendingRequest===request&&currentRecord()===record&&state.horoscope===horoscope;
     const evidence = buildAiEvidence(state.snapshot, horoscope, state.selectedPalaceIndex, mode);
     const messages = buildAiMessages(question, record.aiHistory, state.snapshot, horoscope, state.selectedPalaceIndex, mode, style);
-    let answer = await requestAiCompletion(messages);
-    let validation = validateAiAnswer(answer, evidence);
-    if (validation.hard) throw new Error(`AI 回答引用了无法核对的依据（${validation.hardErrors.join("；")}），已拒绝保存；重试会消耗额度。`);
-    answer = validation.answer;
+    const answer=await requestAiCompletion(messages);
+    if(!owned())return null;
+    const validation=validateAiAnswer(answer,evidence);
+    if (validation.hard) throw new Error(validation.hardErrors.join("；")+"，本次未保存。");
     const now = new Date().toISOString();
     const turn = {
       id: randomId("turn"),
@@ -1341,7 +1362,6 @@
       horoscopeSnapshot: horoscope ? clone(horoscope) : null,
       evidenceRefs: clone(evidence.references),
     };
-    if (!validation.valid) turn.formatWarning = validation.softErrors.slice(0, 6);
     record.aiHistory.push(turn);
     record.currentHoroscope = horoscope ? clone(horoscope) : null;
     record.updatedAt = now;
@@ -1355,14 +1375,16 @@
   function renderConversation() {
     const record = currentRecord();
     const history = record?.aiHistory || [];
+    elements.aiFollowup.hidden=!history.length;
+    $("collapseAllZiweiAi").hidden=!history.length;
     if (!history.length) {
       elements.conversation.innerHTML = '<p class="privacy-note">还没有问答。回答会按当时本命盘与已选运限冻结，不随以后切换年份而改变。</p>';
       return;
     }
     elements.conversation.innerHTML = history.map((turn, index) => `
       <details class="turn" data-turn-id="${escapeHtml(turn.id)}" ${state.collapsedTurns.has(`${record.id}:${turn.id}`) ? "" : "open"}>
-        <summary class="turn-question"><span class="turn-heading"><b>第 ${index + 1} 问</b><span class="turn-toggle"></span><button class="text-button turn-delete" type="button" data-delete-turn="${escapeHtml(turn.id)}">删除</button></span><small>${escapeHtml(turn.mode ? `解读方向 · ${aiModeLabel(turn.mode)} · ` : "问题 · ")}${escapeHtml(turn.style ? `${aiStyleLabel(turn.style)} · ` : "")}${escapeHtml(turn.horoscopeSnapshot?.targetSolarDate || "未选运限")}</small><strong>${escapeHtml(turn.question)}</strong></summary>
-        <div class="turn-answer"><small>${escapeHtml(turn.model)} · ${escapeHtml(formatDateTime(turn.createdAt))}</small>${Array.isArray(turn.formatWarning) && turn.formatWarning.length ? `<p class="ai-format-note" title="${escapeHtml(turn.formatWarning.join("；"))}">未完全按格式/依据不全，仅供参考</p>` : ""}${renderAiAnswer(normalizeAiAnswer(turn.answer), turn.evidenceRefs)}</div><p class="site-ai-notice">AI 生成内容，可能有误，请勿据此作重要决定。</p>
+        <summary class="turn-question"><span class="turn-heading"><b>第 ${index + 1} 问</b><time>${escapeHtml(formatDateTime(turn.createdAt))}</time><span class="turn-toggle"></span><button ${state.aiPendingRequest ? "disabled" : ""} class="text-button turn-delete" type="button" data-delete-turn="${escapeHtml(turn.id)}">删除</button></span><small>${escapeHtml(turn.mode ? `解读方向 · ${aiModeLabel(turn.mode)} · ` : "问题 · ")}${escapeHtml(turn.style ? `${aiStyleLabel(turn.style)} · ` : "")}${escapeHtml(turn.horoscopeSnapshot?.targetSolarDate || "未选运限")}</small><strong>${escapeHtml(turn.question)}</strong></summary>
+        <div class="turn-answer">${renderAiAnswer(turn.answer)}</div><p class="site-ai-notice">AI 生成内容，可能有误，请勿据此作重要决定。</p>
       </details>`).join("");
     elements.conversation.querySelectorAll("details[data-turn-id]").forEach((details) => {
       details.addEventListener("toggle", () => {
@@ -1378,21 +1400,13 @@
         deleteTurn(button.dataset.deleteTurn);
       });
     });
-    elements.conversation.querySelectorAll("[data-evidence-palace]").forEach((button) => {
-      button.addEventListener("click", () => {
-        const palaceIndex = Number(button.dataset.evidencePalace);
-        if (!state.snapshot || !Number.isInteger(palaceIndex)) return;
-        selectPalace(palaceIndex);
-        const palaceButton = elements.chartGrid.querySelector(`[data-index="${palaceIndex}"]`);
-        if (palaceButton) {
-          palaceButton.focus();
-          palaceButton.scrollIntoView({ block: "center" });
-        }
-      });
-    });
   }
-
+  function collapseAllZiweiAi() {
+    const record=currentRecord();if(!record)return;
+    elements.conversation.querySelectorAll("details[data-turn-id]").forEach(details=>{state.collapsedTurns.add(record.id+":"+details.dataset.turnId);details.open=false});
+  }
   function deleteTurn(turnId) {
+    if(aiBusy())return;
     const record = currentRecord();
     if (!record || !window.confirm("确定删除这条问答？该操作无法撤销。")) return;
     const previous = clone(record);
@@ -1410,47 +1424,154 @@
       .toLowerCase();
   }
 
+  let recordIndex;
+  const mobileBirthControls = window.matchMedia("(max-width: 760px)");
+  let birthFormLayout;
+  function placeBirthControls(chart) {
+    const mobile = mobileBirthControls?.matches;
+    const layout = chart ? (mobile ? "mobile-edit" : "desktop-edit") : "home";
+    if (birthFormLayout === layout) return;
+    birthFormLayout = layout;
+    const basis = $("zwBirthBasis");
+    const option = $("zwSolarOption"), beijing = $("zwBeijingOption");
+    const help = $("zwSolarHelp"), save = $("zwSaveChoice");
+    if (chart) {
+      basis.prepend(beijing);
+      (mobile ? option : $("zwTimeLegend")).appendChild(help);
+      $("zwBirthActions").prepend(save);
+      elements.locationTrigger.insertBefore(elements.birthLocationCoord, elements.locationTrigger.lastElementChild);
+    } else {
+      basis.prepend(option);
+      option.appendChild(help);
+      $("zwTimeOptions").appendChild(save);
+      elements.locationTrigger.after(elements.birthLocationCoord);
+    }
+    elements.personLabel.placeholder = chart ? "例如：自己、家人" : "姓名或备注（选填）";
+    renderBirthLocationLabel();
+  }
+
+  mobileBirthControls?.addEventListener("change", () => placeBirthControls(Boolean(state.snapshot)));
+
+  function showHomePanel(name, chart = Boolean(state.snapshot)) {
+    locationRequest++;
+    const recorded = !chart && name === "records";
+    const tabs = $("zwHomeTabs"), saved = $("zwHomeRecords"), panel = $("zwRecordsPanel");
+    if (!tabs || !saved || !panel) return;
+    placeBirthControls(chart);
+    tabs.hidden = chart;
+    saved.hidden = !recorded;
+    $("entryCard").hidden = recorded;
+    elements.lowerSection.hidden = !chart;
+    elements.emptyState.hidden = true;
+    for (const [tab, active] of [[$("zwHomeBirth"), !recorded], [$("zwHomeSaved"), recorded]]) {
+      tab.setAttribute("aria-selected", String(active));
+      tab.classList.toggle("active", active);
+      tab.tabIndex = active ? 0 : -1;
+    }
+    const parent = chart ? elements.lowerSection : saved;
+    if (panel.parentNode !== parent) parent.appendChild(panel);
+    if (recorded) { renderRecords(); loadZiweiRecordIndex(); }
+  }
+
+  function loadZiweiRecordIndex() {
+    if (window.RecordAlphaIndex) return;
+    window.AssetLoader?.load("records").then(() => {
+      const resultRecords = $("zwTabs")?.querySelector('[data-zw-tab="records"][aria-selected="true"]');
+      if (!$("zwHomeRecords").hidden || state.snapshot && resultRecords) renderRecords();
+    }).catch(() => {});
+  }
+
   function renderRecords() {
     const query = elements.recordSearch.value.trim().toLowerCase();
-    const records = filterRecords(state.records, query);
-    if (!records.length) {
-      elements.recordList.innerHTML = `<p class="privacy-note">${query ? "没有匹配记录。" : "勾选“排盘后保存”或点击“保存命盘”后，命盘会显示在这里。"}</p>`;
-      return;
+    const shared = window.SharedBirthProfiles;
+    const records = filterRecords(state.records, query).map(record => ({ record, id: "ziwei:"+record.id,
+      name: record.localBirthData?.personLabel, time: Date.parse(record.createdAt || record.updatedAt) || 0 }));
+    for (const profile of shared?.incoming(localStorage, "ziwei") || []) {
+      const hay = [profile.person, shared.civilText(profile), profile.location?.name, "来自八字"].join(" ").toLowerCase();
+      if (!query || hay.includes(query)) records.push({ profile, id: "bazi:"+profile.sourceId, name: profile.person, time: profile.timestamp });
     }
-    elements.recordList.innerHTML = records.map((record) => `
-      <article class="record-item${record.id === state.currentRecordId ? " current" : ""}">
-        <h3 class="record-title">${escapeHtml(record.title)}</h3>
-        <p class="record-meta">${escapeHtml(record.natalSnapshot.calendar.solarDate)} · ${record.aiHistory.length} 条问答 · ${escapeHtml(formatDateTime(record.updatedAt))}</p>
-        <div class="record-actions">
-          <button class="button" type="button" data-open-record="${escapeHtml(record.id)}">重新打开</button>
-          <button class="button danger" type="button" data-delete-record="${escapeHtml(record.id)}">删除命盘</button>
-        </div>
-      </article>`).join("");
+    const markup = ({ record, profile }) => {
+      if (profile) {
+        const name = profile.person || "未命名", source = `来自八字${profile.timeUnknown ? " · 缺少时辰" : ""}`;
+        const civil = shared.civilText(profile), details = profile.timeUnknown ? civil.replace(/ · 缺少时辰$/, "") : civil;
+        return `<article class="record-item birth-record"><button type="button" class="record-main birth-record-main" data-bring-birth="${escapeHtml(profile.sourceId)}" aria-label="${escapeHtml(`带入 ${name}，${source}，${details}`)}">
+          <span class="birth-record-title">${escapeHtml(name)}</span><span class="record-source-badge">${escapeHtml(source)}</span><span class="birth-record-meta">${escapeHtml(details)}</span>
+        </button></article>`;
+      }
+      const details = `${record.natalSnapshot.calendar.solarDate} · ${record.aiHistory.length} 条问答 · ${formatDateTime(record.updatedAt)}`;
+      return `<article class="record-item birth-record${record.id === state.currentRecordId ? " current" : ""}">
+        <button type="button" class="record-main birth-record-main" data-open-record="${escapeHtml(record.id)}" aria-label="${escapeHtml(`打开 ${record.title}，${details}`)}">
+          <span class="birth-record-title">${escapeHtml(record.title)}</span><span class="birth-record-meta">${escapeHtml(details)}</span>
+        </button>
+        <div class="record-actions"><button class="button danger" type="button" data-delete-record="${escapeHtml(record.id)}" aria-label="${escapeHtml(`删除 ${record.title}`)}">删除</button></div>
+      </article>`;
+    };
+    const empty = `<p class="privacy-note">${query ? "没有匹配记录。" : "勾选“排盘后保存”或点击“保存命盘”后，命盘会显示在这里。"}</p>`;
+    if (window.RecordAlphaIndex) {
+      recordIndex ||= window.RecordAlphaIndex.mount($("ziweiRecordSort"), elements.recordList, renderRecords);
+      recordIndex.render(records, markup, empty);
+    } else elements.recordList.innerHTML = records.length ? records.map(markup).join("") : empty;
     elements.recordList.querySelectorAll("[data-open-record]").forEach((button) => button.addEventListener("click", () => openRecord(button.dataset.openRecord)));
-    elements.recordList.querySelectorAll("[data-delete-record]").forEach((button) => button.addEventListener("click", () => deleteRecord(button.dataset.deleteRecord)));
+    elements.recordList.querySelectorAll("[data-delete-record]").forEach((button) => button.addEventListener("click", () => {
+      const before = Array.from(elements.recordList.querySelectorAll(".record-main"));
+      const index = before.indexOf(button.closest(".birth-record").querySelector(".record-main"));
+      if (deleteRecord(button.dataset.deleteRecord)) {
+        const after = elements.recordList.querySelectorAll(".record-main");
+        (after[Math.min(index, after.length - 1)] || elements.recordList).focus();
+      } else button.focus();
+    }));
+    elements.recordList.querySelectorAll("[data-bring-birth]").forEach((button) => button.addEventListener("click", () => bringBirthProfile(button.dataset.bringBirth)));
   }
 
   function populateBirthForm(data) {
+    $("zwBirthTimeUnknown").checked = false;
+    syncUnknownTime();
     elements.personLabel.value = data.personLabel || "";
     elements.birthForm.elements.gender.value = data.gender || "male";
-    elements.birthForm.elements.calendarType.value = data.calendarType || "solar";
-    elements.solarDate.value = data.solarDate || "";
-    elements.lunarYear.value = data.lunarYear || "";
-    elements.lunarMonth.value = data.lunarMonth || "";
-    elements.lunarDay.value = data.lunarDay || "";
-    elements.isLeapMonth.checked = Boolean(data.isLeapMonth);
-    elements.birthTime.value = data.birthTime || "";
+    const type = data.calendarType === "lunar" ? "lunar" : "solar";
+    const parts = (data.solarDate || "1990-01-01").split("-").map(Number);
+    const clock = (data.birthTime || "12:00").split(":").map(Number);
+    const date = type === "lunar" ? { year: Number(data.lunarYear), month: Number(data.lunarMonth), day: Number(data.lunarDay), isLeap: Boolean(data.isLeapMonth) } : { year: parts[0], month: parts[1], day: parts[2] };
+    birthDateInput.setDate(type, date, { hour: clock[0], minute: clock[1] });
     elements.birthForm.elements.timeBasis.value = data.timeBasis || "beijing";
     $("useDaylightSaving").checked = Boolean(data.useDaylightSaving);
     selectLocation(normalizeStoredLocation(data), false);
     syncConditionalFields();
   }
 
-  function openRecord(recordId) {
+  function bringBirthProfile(sourceId) {
     if (aiBusy()) return;
+    const profile = window.SharedBirthProfiles?.incoming(localStorage, "ziwei").find(item => item.sourceId === sourceId);
+    if (!profile) return;
+    if (needsBirthDiscard() && !window.confirm("当前有未保存的命盘或出生资料修改。放弃这些内容并带入另一份资料？")) return;
+    const keepAutoSave = $("autoSaveBuild").checked;
+    resetBirthView();
+    $("autoSaveBuild").checked = keepAutoSave;
+    elements.personLabel.value = profile.person;
+    elements.birthForm.elements.gender.value = profile.gender;
+    birthDateInput.setDate(profile.calendarType, profile.sourceDate, profile.clock || birthDateInput.clock());
+    if (profile.timeUnknown) {
+      $("zwBirthTimeUnknown").checked = true;
+      syncUnknownTime();
+      $("zwBirthTimeUnknown").focus();
+      setStatus("出生日期已带入。请补充准确时辰后再排紫微命盘。", "");
+      return;
+    }
+    elements.birthForm.elements.timeBasis.value = profile.timeBasis;
+    $("useDaylightSaving").checked = profile.useDaylightSaving;
+    selectLocation(profile.location, false);
+    syncConditionalFields();
+    birthOrigin = { sourceModule: "bazi", sourceId: profile.sourceId };
+    if (buildFromForm(false)) elements.chartPanel.focus({ preventScroll: true });
+  }
+
+  function openRecord(recordId) {
     const record = state.records.find((item) => item.id === recordId);
     if (!record) return;
+    stopZiweiAi();
+    elements.aiFollowupQuestion.value="";
     state.currentRecordId = record.id;
+    birthOrigin = window.SharedBirthProfiles?.validatedOrigin(localStorage, record, "ziwei", record.originBirthRef) || null;
     state.snapshot = record.natalSnapshot;
     state.horoscope = record.currentHoroscope || null;
     state.selectedPalaceIndex = state.snapshot.natal.palaces.find((palace) => palace.name === "命宫")?.index ?? 0;
@@ -1462,6 +1583,7 @@
     saveRecords();
     renderSnapshot();
     setStatus(`已重新打开“${record.title}”。`, "success");
+    elements.chartPanel.focus();
   }
 
   function deleteRecord(recordId) {
@@ -1478,17 +1600,23 @@
     renderRecords();
     renderConversation();
     syncRecordControls();
+    return true;
   }
 
+  function needsBirthDiscard() { return state.dirtyBirth || Boolean(state.snapshot && !currentRecord()); }
+
   function resetPage() {
-    if (aiBusy()) return;
-    if (state.snapshot && (!currentRecord() || state.dirtyBirth) && !window.confirm("当前有未保存的命盘或出生资料修改。确定放弃这些未保存内容并新建命盘？已保存记录不会删除。")) return;
+    if (needsBirthDiscard() && !window.confirm("当前有未保存的命盘或出生资料修改。确定放弃这些未保存内容并新建命盘？已保存记录不会删除。")) return;
+    resetBirthView();
+    $("zwHomeTabs").querySelector("[aria-selected=true], button")?.focus({ preventScroll: true });
+  }
+
+  function resetBirthView() {
+    stopZiweiAi();
+    elements.aiFollowupQuestion.value="";
+    birthOrigin = null;
     elements.birthForm.reset();
-    elements.solarDate.value = "1990-01-01";
-    elements.birthTime.value = "12:00";
-    elements.lunarYear.value = "1990";
-    elements.lunarMonth.value = "1";
-    elements.lunarDay.value = "1";
+    birthDateInput.setDate("solar", { year: 1990, month: 1, day: 1 }, { hour: 12, minute: 0 });
     elements.targetDate.value = todayText();
     state.snapshot = null;
     state.horoscope = null;
@@ -1497,15 +1625,17 @@
     state.dirtyHoroscope = false;
     state.selectedLocation = null;
     state.pendingBirthInput = null;
+    if (elements.timeConfirmDialog.open) elements.timeConfirmDialog.close();
     elements.aiQuestion.value = "";
     elements.aiState.textContent = "";
     elements.locationSearch.value = "";
     selectLocation(null, false);
     syncConditionalFields();
-    elements.emptyState.hidden = false;
+    syncUnknownTime();
+    elements.emptyState.hidden = true;
     elements.chartPanel.hidden = true;
     elements.detailSection.hidden = true;
-    elements.lowerSection.hidden = false;
+    showHomePanel("birth", false);
     elements.lowerSection.classList.add("records-only");
     elements.aiPanel.hidden = true;
     elements.inputState.textContent = "尚未排盘";
@@ -1515,15 +1645,59 @@
     renderConversation();
     syncRecordControls();
     notifyView("reset");
-    elements.personLabel.focus();
   }
 
   elements.birthForm.addEventListener("submit", (event) => {
     event.preventDefault();
     buildFromForm(false);
   });
-  elements.themeLight.addEventListener("click", () => applyTheme("light", true));
-  elements.themeDark.addEventListener("click", () => applyTheme("dark", true));
+  $("zwHomeTabs").addEventListener("click", event => {
+    const tab = event.target.closest("[data-zw-home]");
+    if (tab) showHomePanel(tab.dataset.zwHome);
+  });
+  $("zwHomeTabs").addEventListener("keydown", event => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const next = event.key === "Home" ? $("zwHomeBirth") : event.key === "End" ? $("zwHomeSaved") :
+      (event.target === $("zwHomeBirth") ? $("zwHomeSaved") : $("zwHomeBirth"));
+    showHomePanel(next.dataset.zwHome);
+    next.focus();
+  });
+  $("zwBirthTimeUnknown").addEventListener("change", () => { syncUnknownTime(); markBirthDirty(); });
+  const recentLocationButton = $("zwRecentLocation");
+  recentLocationButton.addEventListener("click", async () => {
+    const request = ++locationRequest;
+    let data = window.ChinaLocations;
+    if (!data) {
+      recentLocationButton.textContent = "正在核对上次地点…";
+      try { data = await window.AssetLoader.load("locations"); }
+      catch (_) {
+        if (request === locationRequest) { renderRecentLocation(); setStatus("出生地暂不可用，请重试。", "error"); }
+        return;
+      }
+    }
+    if (request !== locationRequest || state.selectedLocation) return;
+    const recent = window.SharedBirthProfiles?.recentLocation(localStorage, data.locations);
+    if (recent) { selectLocation(recent); elements.locationTrigger.focus(); }
+    else { renderRecentLocation(); setStatus("上次地点已失效，请重新搜索。", "error"); }
+  });
+  const homeRecordsTab = $("zwHomeSaved"), resultRecordsTab = $("zwTabs")?.querySelector('[data-zw-tab="records"]');
+  for (const tab of [homeRecordsTab, resultRecordsTab]) {
+    tab?.addEventListener("pointerdown", loadZiweiRecordIndex);
+    tab?.addEventListener("focus", loadZiweiRecordIndex);
+  }
+  resultRecordsTab?.addEventListener("click", () => {
+    if (window.RecordAlphaIndex) renderRecords();
+    else loadZiweiRecordIndex();
+  });
+  $("zwToBazi").addEventListener("click", event => {
+    event.preventDefault();
+    try { window.SharedBirthProfiles?.storeDraft(window.sessionStorage, {
+      person: elements.personLabel.value, gender: formValue("gender"),
+      calendarType: birthDateInput.calendarType, sourceDate: birthDateInput.sourceDate(),
+    }); } catch (_) { /* the destination remains usable with manual input */ }
+    window.location.assign("bazi.html");
+  });
   elements.densityClear.addEventListener("click", () => applyDensity("clear", true));
   elements.densityPro.addEventListener("click", () => applyDensity("pro", true));
   elements.chartViewport.addEventListener("touchstart", beginChartPinch, { passive: true });
@@ -1533,35 +1707,39 @@
   if (window.matchMedia) window.matchMedia("(max-width: 760px)").addEventListener("change", scheduleChartReset);
   let lastChartWidth = window.innerWidth;
   window.addEventListener("resize", () => {
-    if (window.innerWidth === lastChartWidth) return;
-    lastChartWidth = window.innerWidth;
-    scheduleChartReset();
-  });
-  window.addEventListener("orientationchange", scheduleChartReset);
-  elements.birthForm.querySelectorAll(".chart-input").forEach((input) => input.addEventListener("input", markBirthDirty));
-  elements.birthForm.querySelectorAll('input[type="radio"]').forEach((input) => input.addEventListener("change", markBirthDirty));
-  elements.locationTrigger.addEventListener("click", () => {
-    elements.locationPanel.hidden = !elements.locationPanel.hidden;
-    elements.locationTrigger.setAttribute("aria-expanded", String(!elements.locationPanel.hidden));
-    if (!elements.locationPanel.hidden) elements.locationSearch.focus();
-  });
-  elements.locationSearch.addEventListener("input", renderLocations);
-  elements.useCustomLocation.addEventListener("click", () => {
-    try {
-      selectLocation(customLocationFromValues(elements.customLocationName.value, elements.customLongitude.value));
-      elements.customLocationName.value = "";
-      elements.customLongitude.value = "";
-    } catch (error) {
-      setStatus(error.message, "error");
-      elements.customLongitude.focus();
+    if (window.innerWidth !== lastChartWidth) {
+      lastChartWidth = window.innerWidth;
+      scheduleChartReset();
     }
   });
+  window.addEventListener("orientationchange", scheduleChartReset);
+  const birthDateInput = BirthDateInput.create(markBirthDirty);
+  elements.birthForm.querySelectorAll(".chart-input").forEach((input) => input.addEventListener("input", () => { if (!input.closest(".birth-date-entry")) markBirthDirty(); }));
+  elements.birthForm.querySelectorAll('input[type="radio"]').forEach((input) => input.addEventListener("change", () => { if (input.name !== "calendarType") markBirthDirty(); }));
+  elements.locationTrigger.addEventListener("click", () => {
+    elements.locationPanel.hidden = !elements.locationPanel.hidden;
+    locationRequest++;
+    if (!elements.locationPanel.hidden) renderLocations();
+    elements.locationTrigger.setAttribute("aria-expanded", String(!elements.locationPanel.hidden));
+    elements.locationTrigger.focus({ preventScroll: true });
+  });
+  elements.locationTrigger.parentElement?.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || elements.locationPanel.hidden) return;
+    event.preventDefault();
+    locationRequest++;
+    elements.locationPanel.hidden = true;
+    elements.locationTrigger.setAttribute("aria-expanded", "false");
+    elements.locationTrigger.focus({ preventScroll: true });
+  });
+  elements.locationSearch.addEventListener("input", renderLocations);
+  for (const element of [elements.locationTrigger, elements.locationSearch, recentLocationButton]) window.AssetLoader?.intent(element, "locations");
   elements.resetBirth.addEventListener("click", resetPage);
   $("newBirth").addEventListener("click", resetPage);
   $("saveBirth").addEventListener("click", saveCurrentChart);
   $("entrySave").addEventListener("click", saveCurrentChart);
   elements.targetDate.addEventListener("input", () => {
     if (!state.horoscope) return;
+    stopZiweiAi();
     state.dirtyHoroscope = true;
     elements.horoscopeState.textContent = "目标日期已修改；当前仍显示上一次运限，请点击查看。";
     elements.horoscopeState.className = "horoscope-state dirty";
@@ -1572,54 +1750,57 @@
     state.pendingBirthInput = null;
   });
   elements.confirmTimeShift.addEventListener("click", () => {
+    if (!state.pendingBirthInput || $("zwBirthTimeUnknown")?.checked) { syncUnknownTime(); return; }
     elements.timeConfirmDialog.close();
     buildFromForm(true);
   });
   elements.aiMode.addEventListener("change", renderAiPresetQuestions);
   elements.aiStyle.addEventListener("change", renderAiPresetQuestions);
-  elements.aiForm.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const question = elements.aiQuestion.value.trim();
-    if (!question) return;
-    elements.askAi.disabled = true;
-    elements.aiState.textContent = "正在请求本站 AI 服务…";
-    try {
-      const turn = await askAi(question);
-      elements.aiQuestion.value = "";
-      elements.aiState.textContent = turn.horoscopeSnapshot ? "回答和当时运限已冻结到本地记录。" : "本命回答已冻结到本地记录。";
-      renderConversation();
-      renderRecords();
-      setStatus(turn.formatWarning ? "AI 回答已显示并保存（未完全按格式，仅供参考）。" : "AI 回答已保存。传统解读不是科学验证或权威结论。", "success");
-    } catch (error) {
-      elements.aiState.textContent = error.message;
-      setStatus(error.message, "error");
-    } finally {
-      elements.askAi.disabled = false;
-    }
+  async function submitZiweiAi(input){
+    if(state.aiPendingRequest)return;
+    const draft=input.value,question=draft.trim();if(!question)return;
+    const request={startedAt:Date.now(),timer:null};state.aiPendingRequest=request;
+    elements.askAi.disabled=true;elements.btnAiFollowup.disabled=true;
+    elements.conversation.querySelectorAll("[data-delete-turn]").forEach(button=>{button.disabled=true});
+    elements.aiState.textContent="";showZiweiAiPhase(request,"AI 正在分析");
+    try{
+      const turn=await askAi(question,request);if(!turn||state.aiPendingRequest!==request)return;
+      if(input.value===draft){input.value="";resizeZiweiAi(input)}
+      elements.aiState.textContent=turn.horoscopeSnapshot?"回答和当时运限已冻结到本地记录。":"本命回答已冻结到本地记录。";
+      renderConversation();renderRecords();setStatus("AI 回答已保存。","success");
+    }catch(error){
+      if(state.aiPendingRequest!==request)return;
+      const message=window.DeepSeekClient.publicText?.(error.message)??error.message;
+      elements.aiState.textContent=message;setStatus(message,"error");
+    }finally{stopZiweiAi(request)}
+  }
+  function resizeZiweiAi(input){input.style.height="auto";input.style.height=Math.max(54,input.scrollHeight)+"px"}
+  elements.aiForm.addEventListener("submit",event=>{event.preventDefault();submitZiweiAi(elements.aiQuestion)});
+  elements.btnAiFollowup.addEventListener("click",()=>submitZiweiAi(elements.aiFollowupQuestion));
+  $("collapseAllZiweiAi").addEventListener("click",collapseAllZiweiAi);
+  [elements.aiQuestion,elements.aiFollowupQuestion].forEach(input=>{
+    input.addEventListener("input",()=>resizeZiweiAi(input));
+    input.addEventListener("keydown",event=>{if(event.key==="Enter"&&(event.ctrlKey||event.metaKey)&&!event.isComposing&&event.keyCode!==229){event.preventDefault();submitZiweiAi(input)}});
   });
   elements.recordSearch.addEventListener("input", renderRecords);
 
-  state.theme = readDisplayPreference(localStorage, THEME_STORAGE_KEY, ["light", "dark"], "light");
+  document.documentElement.dataset.theme = "light";
   state.density = readDisplayPreference(localStorage, DENSITY_STORAGE_KEY, ["clear", "pro"], "clear");
-  applyTheme(state.theme, false);
   applyDensity(state.density, false);
   state.records = loadRecords();
-  elements.solarDate.value = "1990-01-01";
-  elements.birthTime.value = "12:00";
-  elements.lunarYear.value = "1990";
-  elements.lunarMonth.value = "1";
-  elements.lunarDay.value = "1";
+  birthDateInput.setDate("solar", { year: 1990, month: 1, day: 1 }, { hour: 12, minute: 0 });
   elements.targetDate.value = todayText();
-  renderLocations();
   syncConditionalFields();
+  syncUnknownTime();
+  renderRecentLocation();
+  showHomePanel("birth", false);
   renderRecords();
 
   window.ZiweiPageTest = Object.freeze({
     STORAGE_KEY,
-    THEME_STORAGE_KEY,
     DENSITY_STORAGE_KEY,
     AI_MODEL,
-    LOCATIONS,
+    get LOCATIONS() { return window.ChinaLocations?.locations || []; },
     anonymousNatal,
     normalizeAiMode,
     normalizeAiStyle,
@@ -1640,7 +1821,6 @@
     withoutTurn,
     createExportBundle,
     mergeImportBundle,
-    customLocationFromValues,
     normalizeStoredLocation,
     palaceRelations,
     starTypeClass,
@@ -1649,8 +1829,8 @@
     normalizeDisplayPreference,
     readDisplayPreference,
     writeDisplayPreference,
-    applyTheme,
     applyDensity,
+    get chartZoom() { return state.chartZoom; },
     chartFitZoom,
     normalizeChartZoom,
     applyChartZoom,

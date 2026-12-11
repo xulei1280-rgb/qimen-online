@@ -9,20 +9,18 @@
 
 前端是纯静态 HTML/JS，无框架。Worker 使用 Cloudflare D1；测试需 Node 24，无需安装依赖。
 
-在仓库根目录运行全部检查：
+在仓库根目录生成前端包并运行检查。
 
 ```sh
-for file in check-*.js check-*.cjs; do
-  node "$file" || exit 1
-done
+node scripts/build-dist.cjs
+node tests/run.js smoke
+node tests/run.js tip
 ```
 
-浏览器检查使用现有 Playwright 环境；未提供时会明确输出 SKIP。
+可单独运行 `node tests/run.js <qimen|bazi|liuyao|ziwei|daily|shared|tip>`。
+`node check-baselines.js` 和 `node check-bazi-shensha.cjs` 仍可直接运行。
 
-运行 Worker 测试：
-
-```sh
-cd worker && node --test test/*.test.js
-```
+为 `node tests/run.js smoke --browser` 配置本机 Edge 和 Playwright。
+可通过 `PLAYWRIGHT_PATH` 指定已有 Playwright 路径，`QIMEN_LEGACY_DIR` 指向解包后的 `2401191`，`QIMEN_SCREENSHOT_DIR` 指向截图目录。浏览器使用本地 Worker 与合成数据验证。
 
 部署、域名、API 配置与 Umami 启用步骤见 [worker/DEPLOY.md](worker/DEPLOY.md)。

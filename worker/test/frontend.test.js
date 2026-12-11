@@ -2,20 +2,27 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { createHash } from 'node:crypto';
 
 // 最小 DOM 假对象测试事件逻辑；真实布局/原生表单校验仍需浏览器验收。
-function page({ mobile = false, width = 1440, anchorBottom = 200, stored, request } = {}) {
+const firstToken = 'a'.repeat(64), secondToken = 'b'.repeat(64);
+const orderKey = token => 'qimen_pending_order:' + createHash('sha256').update(token).digest('hex');
+const freeQuota = { paid_remaining: 0, has_paid: false, free_today_remaining: 5, free_lifetime_remaining: 100 };
+function page({ mobile = false, width = 1440, anchorBottom = 200, stored, request, quota, verify, confirm, persist, scrollHeight, pathname = '/qimen-online/bazi.html' } = {}) {
   const nodes = new Map(), storage = stored || new Map(), timers = new Map(), events = new Map(), popup = { location: {}, close() { this.closed = true; } };
+  const copies = [], confirmations = [];
+  if (storage.has('qimen_pending_order') && !storage.has('qimen_credential')) storage.set('qimen_credential', firstToken);
+  let credential = storage.get('qimen_credential') || '';
   let time = 1000000, timerId = 0, opens = 0;
   function node(tag = 'div') {
     const classes = new Set();
     return { classList: { toggle(name, on) { if (on) classes.add(name); else classes.delete(name); }, contains(name) { return classes.has(name); } },
       style: { setProperty(name, value) { this[name] = value; } },
       setAttribute(name, value) { this[name] = value; },
-      addEventListener(name, fn) { this[name] = fn; },
+      addEventListener(name, fn) { this[name === 'close' ? 'close-event' : name] = fn; },
       get innerHTML() { return this.html || ''; },
       tagName: tag, value: '', textContent: '', disabled: false, children: [], open: false,
-      showModal() { this.open = true; }, close() { this.open = false; }, focus() { this.focused = true; },
+      showModal() { this.open = true; }, close() { if (this.open) { this.open = false; this['close-event']?.(); } }, focus() { this.focused = true; },
       replaceChildren(...children) { this.children = children; },
       set innerHTML(html) {
         this.html = html;
@@ -29,16 +36,37 @@ function page({ mobile = false, width = 1440, anchorBottom = 200, stored, reques
       appendChild(child) { this.children.push(child); }
     };
   }
-  const document = { readyState: 'complete', hidden: false, head: node(), body: node(),
+  const document = { readyState: 'complete', hidden: false, head: node(), body: node(), documentElement: { scrollHeight },
     querySelectorAll() { return anchorBottom === null ? [] : [{ getClientRects: () => [1], getBoundingClientRect: () => ({ bottom: anchorBottom - context.scrollY }) }]; },
     createElement: node, createTextNode: text => ({ textContent: text }), getElementById: id => nodes.get(id),
     addEventListener(name, fn) { events.set(name, fn); }
   };
   const analytics = [];
-  const context = { SiteAnalytics: { track(event) { analytics.push(event); } }, document, innerWidth: width, innerHeight: 800, scrollY: 0, navigator: { userAgent: mobile ? 'iPhone' : 'Desktop' }, location: { pathname: '/qimen-online/bazi.html', assign(url) { this.assigned = url; } },
+  const context = { SiteAnalytics: { track(event) { analytics.push(event); } }, document, innerWidth: width, innerHeight: 800, scrollY: 0, navigator: { userAgent: mobile ? 'iPhone' : 'Desktop', clipboard: { async writeText(value) { copies.push(value); } } }, location: { pathname, assign(url) { this.assigned = url; } },
     localStorage: { getItem: k => storage.get(k) || null, setItem: (k, v) => storage.set(k, v), removeItem: k => storage.delete(k) },
     Date: class extends Date { static now() { return time; } },
-    DeepSeekClient: { request }, setTimeout(fn, ms) { const id = ++timerId; timers.set(id, { fn, ms }); return id; }, clearTimeout(id) { timers.delete(id); },
+    TextEncoder, AbortController, crypto: { subtle: { async digest(name, bytes) { return Uint8Array.from(createHash('sha256').update(bytes).digest()); } } },
+    confirm(message) { confirmations.push(message); return confirm ? confirm(message) : true; },
+    DeepSeekClient: {
+      publicText: String, normalizeCredential: value => /^[a-f0-9]{64}$/.test(value) ? value : '',
+      getStoredCredential: () => credential,
+      getQuota: options => quota ? quota(credential, options) : Promise.resolve(freeQuota),
+      verifyCredential: (token, options) => verify ? verify(token, options) : Promise.resolve(freeQuota),
+      applyCredential(token) {
+        if (persist && !persist(token)) throw Object.assign(new Error('无法确认凭证已保存'), { code: 'credential_storage' });
+        credential = token;
+        storage.set('qimen_credential', token);
+        events.get('qimen:credential')?.({ detail: { reason: 'restored' } });
+      },
+      async request(path, options) {
+        if (path === '/api/order' && !credential) {
+          credential = firstToken;
+          storage.set('qimen_credential', credential);
+          events.get('qimen:credential')?.({ detail: { reason: 'issued' } });
+        }
+        return request(path, options);
+      }
+    }, setTimeout(fn, ms) { const id = ++timerId; timers.set(id, { fn, ms }); return id; }, clearTimeout(id) { timers.delete(id); },
     addEventListener(name, fn) { events.set(name, fn); }, open() { opens++; return popup; }
   };
   context.window = context;
@@ -51,7 +79,12 @@ function page({ mobile = false, width = 1440, anchorBottom = 200, stored, reques
     return code;
   };
   vm.runInNewContext(readFileSync(new URL('../../site-service.js', import.meta.url), 'utf8'), context);
-  return { context, nodes, timers, events, storage, popup, document, qrUrls, analytics, opens: () => opens, advance: ms => time += ms };
+  return { context, nodes, timers, events, storage, popup, document, qrUrls, analytics, copies, confirmations,
+    switchTabCredential(token) {
+      credential = token; storage.set('qimen_credential', token);
+      events.get('qimen:credential')?.({ detail: { reason: 'storage' } });
+      events.get('storage')?.({ key: 'qimen_credential' });
+    }, opens: () => opens, advance: ms => time += ms };
 }
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
@@ -84,10 +117,10 @@ test('桌面选择金额后生成同订单二维码和后备链接，5秒轮询�
   assert.equal(p.timers.size, 1); const timer = [...p.timers.values()][0]; assert.equal(timer.ms, 5000);
   await timer.fn(); await flush();
   assert.equal(p.nodes.get('service-status').textContent, '感谢支持，心意已收到。'); assert.equal(p.timers.size, 0);
-  assert.equal(p.storage.has('qimen_pending_order'), false); assert.equal(calls.length, 4);
+  assert.equal(p.storage.has(orderKey(firstToken)), false); assert.equal(calls.length, 4);
   assert.equal(p.nodes.get('support-dialog').open, false);
   assert.equal(p.nodes.get('support-success-dialog').open, true);
-  assert.equal(p.nodes.get('support-success-detail').textContent, 'AI 次数包剩余 150 次，有效至 2026-12-05');
+  assert.equal(p.nodes.get('support-success-detail').textContent, 'AI 次数包剩余 150 次，有效至 2026-12-05 08:00（北京时间）');
   p.nodes.get('support-success-close').onclick();
   assert.equal(p.nodes.get('support-success-dialog').open, false);
   assert.deepEqual(p.analytics, ['点击打赏', '打赏建单成功', '点击打赏', '打赏到账']);
@@ -96,7 +129,7 @@ test('手机付款窗口/返回焦点触发；保存的关联号可在重载后�
   const stored = new Map();
   const p = page({ mobile: true, stored, request: async path => path === '/api/order' ? { ref: 'a'.repeat(64), url: 'https://afdian.com/order/create?custom_order_id=test' } : { status: 'pending' } });
   await p.nodes.get('support-pay').onclick(); await flush(); assert.equal(p.opens(), 1); assert.equal(p.popup.opener, null); assert.match(p.popup.location.href, /^https:\/\/afdian.com\/order\/create/);
-  assert.ok(stored.has('qimen_pending_order'));
+  assert.ok(stored.has(orderKey(firstToken)));
   assert.equal(p.qrUrls.length, 0, '移动端不生成二维码');
   let polls = 0;
   const reloaded = page({ stored, request: async () => { polls++; return { status: 'pending' }; } });
@@ -135,8 +168,11 @@ test('默认6元可改；金额只传下单，不展示价目表；保留墨金�
   p.nodes.get('support-open').onclick();
   p.nodes.get('support-custom').onclick(); p.nodes.get('support-amount').value = '18';
   await p.nodes.get('support-pay').onclick(); await flush();
-  assert.deepEqual(JSON.parse(JSON.stringify(calls[0])), { path: '/api/order', options: { method: 'POST', body: { amount: '18' } } });
-  assert.equal(JSON.parse(p.storage.get('qimen_pending_order')).amount, '18');
+  assert.equal(calls[0].path, '/api/order');
+  assert.deepEqual(JSON.parse(JSON.stringify(calls[0].options.body)), { amount: '18' });
+  assert.equal(calls[0].options.method, 'POST');
+  assert.ok(calls[0].options.signal instanceof AbortSignal);
+  assert.equal(JSON.parse(p.storage.get(orderKey(firstToken))).amount, '18');
   assert.equal(p.qrUrls[0], 'https://afdian.com/order/create?custom_price=18');
   const html = p.document.body.children[0].html, css = p.document.head.children[0].textContent;
   assert.match(html, /min="6" max="999999999" step="1" value="6" inputmode="numeric"/);
@@ -306,4 +342,210 @@ test('自定义金额失焦或change更新居中展示，按钮文案不变且�
     p.nodes.get('support-close').onclick(); p.nodes.get('support-open').onclick();
     assert.equal(p.nodes.get('support-amount-display').textContent, '6');
   }
+});
+
+function setCode(p, token) { p.nodes.get('support-restore-code').value = token; }
+function openSupport(p) { return p.nodes.get('support-open').onclick(); }
+function deferred() {
+  let resolve;
+  const promise = new Promise(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+test('无凭证打开不发请求；有码只展示脱敏预览，同码只刷新并可主动复制', async () => {
+  let queried = 0, verified = 0;
+  const quota = async () => { queried++; return freeQuota; };
+  const verify = async () => { verified++; return freeQuota; };
+  const empty = page({ quota, verify });
+  openSupport(empty);
+  await flush();
+  assert.match(empty.nodes.get('support-quota-card').textContent, /领取免费次数/);
+  assert.equal(empty.storage.size, 0);
+  assert.equal(queried, 0);
+  const p = page({ stored: new Map([['qimen_credential', firstToken]]), quota, verify });
+  openSupport(p);
+  await flush();
+  assert.equal(p.nodes.get('support-recovery').open, false);
+  assert.equal(p.nodes.get('support-code-preview').textContent, 'aaaaaaaa ···· aaaaaaaa');
+  assert.match(p.nodes.get('support-quota-card').textContent, /今日可用免费次数 5/);
+  setCode(p, firstToken);
+  await p.nodes.get('support-restore').onclick();
+  assert.equal(verified, 0);
+  assert.equal(queried, 2);
+  assert.equal(p.confirmations.length, 0);
+  assert.deepEqual(p.copies, []);
+  await p.nodes.get('support-copy-code').onclick();
+  assert.deepEqual(p.copies, [firstToken]);
+  assert.equal(p.nodes.get('support-restore-code').value, '');
+});
+
+test('额度卡可区分旧 Worker、限频、失效与离线，保留原凭证', async () => {
+  for (const [status, match] of [[404, /未提供余额查询/], [429, /查询较频繁/], [401, /凭证暂不可用/], [0, /网络恢复/]]) {
+    const p = page({ stored: new Map([['qimen_credential', firstToken]]), quota: async () => { throw Object.assign(new Error(), { status }); } });
+    openSupport(p);
+    await flush();
+    assert.match(p.nodes.get('support-quota-card').textContent, match);
+    assert.equal(p.storage.get('qimen_credential'), firstToken);
+  }
+  const paid = page({ stored: new Map([['qimen_credential', firstToken]]),
+    quota: async () => ({ has_paid: true, paid_remaining: 9, expires_at: Date.UTC(2026, 11, 11, 1, 43) }) });
+  openSupport(paid); await flush();
+  assert.match(paid.nodes.get('support-quota-card').textContent, /剩余 9 次.*2026-12-11 09:43（北京时间）/);
+  const limited = page({ stored: new Map([['qimen_credential', firstToken]]),
+    quota: async () => ({ ...freeQuota, free_today_remaining: 0, free_pool_limited: true }) });
+  openSupport(limited); await flush();
+  assert.match(limited.nodes.get('support-quota-card').textContent, /共享免费额度已用完/);
+});
+
+test('仅免费无挂单直接恢复；付费、余额未知或存储失败保留旧凭证直到安全确认', async () => {
+  for (const condition of ['free', 'paid', 'unknown', 'unwritable', 'invalid']) {
+    const store = new Map([['qimen_credential', firstToken]]);
+    const p = page({
+      stored: store,
+      quota: async () => {
+        if (condition === 'unknown') throw new Error('offline');
+        return condition === 'paid' ? { paid_remaining: 1, has_paid: true } : freeQuota;
+      },
+      verify: async () => {
+        if (condition === 'invalid') throw Object.assign(new Error(), { status: 401 });
+        return freeQuota;
+      },
+      confirm: () => false,
+      persist: () => condition !== 'unwritable'
+    });
+    setCode(p, secondToken);
+    await p.nodes.get('support-restore').onclick();
+    assert.equal(store.get('qimen_credential'), condition === 'free' ? secondToken : firstToken);
+    assert.equal(p.confirmations.length, ['paid', 'unknown'].includes(condition) ? 1 : 0);
+    if (condition === 'unwritable') assert.match(p.nodes.get('support-restore-status').textContent, /无法确认凭证已保存/);
+  }
+});
+
+test('读取并迁移旧待查订单，切码后旧请求迟到不弹窗、不清订单，原码恢复后续查', async () => {
+  const old = { ref: '7'.repeat(64), url: 'https://afdian.com/order/create?old', amount: '6', started: 1000000 };
+  const next = { ...old, ref: '8'.repeat(64), url: 'https://afdian.com/order/create?next' };
+  const stored = new Map([['qimen_credential', firstToken], ['qimen_pending_order', JSON.stringify(old)], [orderKey(secondToken), JSON.stringify(next)]]);
+  const late = deferred(), queries = [];
+  const p = page({ stored, request: async (path, options) => {
+    queries.push([path, options]);
+    if (queries.length === 1) return late.promise;
+    return { status: 'pending' };
+  } });
+  openSupport(p); await flush();
+  assert.equal(stored.has('qimen_pending_order'), false);
+  assert.ok(stored.has(orderKey(firstToken)));
+  assert.equal(p.nodes.get('support-link').children[0].href, old.url);
+  setCode(p, secondToken);
+  await p.nodes.get('support-restore').onclick(); await flush();
+  assert.equal(p.confirmations.length, 1);
+  assert.match(p.confirmations[0], /复制保存旧码/);
+  assert.equal(stored.get('qimen_credential'), secondToken);
+  assert.equal(queries[0][1].signal.aborted, true);
+  assert.equal(queries[1][1].token, secondToken);
+  assert.equal(p.nodes.get('support-link').children[0].href, next.url);
+  late.resolve({ status: 'paid', remaining: 100 }); await flush();
+  assert.equal(p.nodes.get('support-success-dialog').open, false);
+  assert.ok(stored.has(orderKey(firstToken)));
+  assert.ok(stored.has(orderKey(secondToken)));
+  assert.equal(p.analytics.includes('打赏到账'), false);
+
+  p.switchTabCredential(firstToken); await flush();
+  assert.equal(queries.at(-1)[1].token, firstToken);
+  assert.ok(queries.at(-1)[0].includes(old.ref));
+});
+
+test('切码取消旧查额和恢复请求，建单进行中拒绝切码', async () => {
+  const delayedQuota = deferred(), delayedOrder = deferred(), quotaSignals = [];
+  let verified = 0, orderSignal;
+  const p = page({ stored: new Map([['qimen_credential', firstToken]]),
+    quota: (token, options) => {
+      quotaSignals.push(options.signal);
+      return token === firstToken ? delayedQuota.promise : Promise.resolve({ paid_remaining: 3, has_paid: true });
+    },
+    verify: async () => { verified++; return freeQuota; },
+    request: async (path, options) => { orderSignal = options.signal; return delayedOrder.promise; }
+  });
+  openSupport(p);
+  const payment = p.nodes.get('support-pay').onclick();
+  await flush();
+  assert.equal(p.nodes.get('support-restore').disabled, true);
+  setCode(p, secondToken);
+  await p.nodes.get('support-restore').onclick();
+  assert.equal(verified, 0);
+  assert.match(p.nodes.get('support-restore-status').textContent, /付款操作完成/);
+  p.switchTabCredential(secondToken);
+  await flush();
+  assert.equal(orderSignal.aborted, true);
+  assert.equal(quotaSignals[0].aborted, true);
+  delayedQuota.resolve({ paid_remaining: 999, has_paid: true });
+  delayedOrder.resolve({ ref: 'a'.repeat(64), url: 'https://afdian.com/order/create' });
+  await payment;
+  assert.match(p.nodes.get('support-quota-card').textContent, /剩余 3 次/);
+  assert.equal([...p.storage.keys()].some(key => key.startsWith('qimen_pending_order:')), false);
+  assert.equal(p.analytics.includes('打赏建单成功'), false);
+
+  const delayedVerify = deferred();
+  let signal;
+  const q = page({ verify: async (_token, options) => { signal = options.signal; return delayedVerify.promise; } });
+  openSupport(q);
+  setCode(q, firstToken);
+  const waiting = q.nodes.get('support-restore').onclick();
+  q.nodes.get('support-close').onclick();
+  delayedVerify.resolve(freeQuota); await waiting;
+  assert.equal(signal.aborted, true);
+  assert.equal(q.storage.has('qimen_credential'), false);
+});
+
+test('六爻短页与过晚锚点仍可见茶杯，锚点仅匹配当前视图', () => {
+  const short = page({ width: 390, pathname: '/liuyao.html', anchorBottom: null, scrollHeight: 800 });
+  assert.equal(short.nodes.get('service-drawer').classList.contains('service-hidden'), false);
+  const p = page({ width: 390, pathname: '/liuyao.html', scrollHeight: 1080 });
+  const seen = [];
+  p.document.querySelectorAll = selector => {
+    seen.push(selector);
+    return selector.includes('question-summary-head') ? [{ getClientRects: () => [1], getBoundingClientRect: () => ({ bottom: 950 - p.context.scrollY }) }] : [];
+  };
+  p.nodes.set('lyDock', { getClientRects: () => [1], getBoundingClientRect: () => ({ height: 102 }) });
+  p.context.scrollY = 280;
+  p.events.get('resize')();
+  const drawer = p.nodes.get('service-drawer');
+  assert.equal(drawer.classList.contains('service-hidden'), false);
+  assert.equal(drawer.style['--service-bottom'], '114px');
+  assert.deepEqual(seen, ['#questionSummary .question-summary-head']);
+});
+
+test('同一码的另一标签页写入新待查单后，迟到旧到账不清新订单', async () => {
+  const late = deferred(), key = orderKey(firstToken);
+  const old = { ref: '7'.repeat(64), url: 'https://afdian.com/order/create?old', amount: '6', started: 1000000 };
+  const next = { ...old, ref: '9'.repeat(64), started: 1000001 };
+  const stored = new Map([['qimen_credential', firstToken], [key, JSON.stringify(old)]]);
+  const p = page({ stored, request: async () => late.promise });
+  await flush();
+  stored.set(key, JSON.stringify(next)); // The remote tab's storage event can arrive after the response.
+  late.resolve({ status: 'paid', remaining: 200 }); await flush();
+  assert.equal(stored.get(key), JSON.stringify(next));
+  assert.equal(p.nodes.get('support-success-dialog').open, false);
+  assert.equal(p.analytics.includes('打赏到账'), false);
+});
+
+test('超时待查单只提醒一次，七天内保护切码，期满静默移除', async () => {
+  const stored = new Map([['qimen_credential', firstToken], [orderKey(firstToken), JSON.stringify({
+    ref: 'e'.repeat(64), url: 'https://afdian.com/order/create', amount: '6', started: 400000
+  })]]);
+  const unexpected = async () => { assert.fail('已超时订单不发查询'); };
+  const first = page({ stored, request: unexpected });
+  await flush();
+  assert.match(first.nodes.get('service-status').textContent, /自动查询已停止/);
+  assert.equal(JSON.parse(stored.get(orderKey(firstToken))).timedOut, true);
+  const reloaded = page({ stored, request: unexpected, confirm: () => false });
+  await flush();
+  await reloaded.events.get('focus')(); await reloaded.events.get('visibilitychange')(); openSupport(reloaded); await flush();
+  assert.equal(reloaded.nodes.get('service-status').textContent, '');
+  setCode(reloaded, secondToken); await reloaded.nodes.get('support-restore').onclick();
+  assert.equal(reloaded.confirmations.length, 1);
+  assert.equal(stored.get('qimen_credential'), firstToken);
+  reloaded.advance(7 * 86400000 - 600000);
+  await reloaded.events.get('focus')(); await flush();
+  assert.equal(stored.has(orderKey(firstToken)), false);
+  assert.equal(reloaded.nodes.get('service-status').textContent, '');
 });

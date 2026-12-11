@@ -6,11 +6,11 @@ const path = require("path");
 const vm = require("vm");
 
 global.self = global;
-const iztro = require("./vendor/iztro/2.5.8/iztro.min.js");
-const engine = require("./ziwei-engine.js");
-const deepseekClient = require("./deepseek-client.js");
+const iztro = require("../vendor/iztro/2.5.8/iztro.min.js");
+const engine = require("../ziwei-engine.js");
+const deepseekClient = require("../deepseek-client.js");
 
-const ROOT = __dirname;
+const ROOT = path.resolve(__dirname, '..');
 const FIXTURE_PATH = path.join(ROOT, "docs", "codex", "fixtures", "ziwei-evaluation.json");
 const HTML_PATH = path.join(ROOT, "ziwei.html");
 const PAGE_PATH = path.join(ROOT, "ziwei-page.js");
@@ -218,8 +218,8 @@ function runEngineContracts() {
   }
 }
 
-function createPageSandbox(pageSource) {
-  const storage = new Map();
+function createPageSandbox(pageSource, initialStorage = []) {
+  const storage = new Map(initialStorage);
   const element = () => ({
     value: "",
     checked: false,
@@ -238,6 +238,9 @@ function createPageSandbox(pageSource) {
     querySelectorAll() { return []; },
     querySelector() { return null; },
     appendChild() {},
+    prepend() {},
+    insertBefore() {},
+    after() {},
     remove() {},
     setAttribute() {},
     classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
@@ -254,6 +257,8 @@ function createPageSandbox(pageSource) {
     body: element(),
     documentElement: element(),
   };
+  const windowListeners = new Map();
+  const animationFrames = [];
   const sandbox = {
     window: null,
     document,
@@ -273,35 +278,76 @@ function createPageSandbox(pageSource) {
     },
     crypto: { randomUUID() { return "00000000-0000-4000-8000-000000000000"; } },
     confirm() { return true; },
-    innerWidth: 1366,
-    innerHeight: 800,
-    listeners: {},
-    frames: [],
-    addEventListener(type, callback) { this.listeners[type] = callback; },
-    requestAnimationFrame(callback) { this.frames.push(callback); return this.frames.length; },
+    innerWidth: 390,
+    innerHeight: 844,
+    addEventListener(type, callback) {
+      if (!windowListeners.has(type)) windowListeners.set(type, []);
+      windowListeners.get(type).push(callback);
+    },
+    dispatchEvent(event) { (windowListeners.get(event.type) || []).forEach((callback) => callback(event)); },
+    requestAnimationFrame(callback) { animationFrames.push(callback); return animationFrames.length; },
+    flushAnimationFrames() { animationFrames.splice(0).forEach((callback) => callback()); },
     matchMedia() { return { matches: false, addEventListener() {} }; },
     fetch() { throw new Error("checker must not call network"); },
+    ChinaLocations: require('../china-locations.js'),
     ZiweiEngine: engine,
-    BirthTime: require('./birth-time.js'),
+    BirthTime: require('../birth-time.js'),
+    // Form interaction is checked in the isolated real-browser birth-input test.
+    BirthDateInput: { create() { return { setDate() {}, clock() { return { hour: 12, minute: 0 }; } }; } },
     DeepSeekClient: deepseekClient,
   };
   sandbox.window = sandbox;
-  vm.runInNewContext(pageSource.replace("window.ZiweiPageTest =", "window.chartState = state; window.ZiweiPageTest ="), sandbox, { filename: "ziwei-page.js" });
+  vm.runInNewContext(pageSource, sandbox, { filename: "ziwei-page.js" });
   return sandbox;
 }
 
 function runPageContracts() {
   const html = fs.readFileSync(HTML_PATH, "utf8");
   const pageSource = fs.readFileSync(PAGE_PATH, "utf8");
+  const premiumCss = fs.readFileSync(path.join(ROOT, "ziwei-premium.css"), "utf8");
+  const centerRule = html.match(/\.center-content\s*\{([^}]*)\}/)?.[1];
+  assert(centerRule && !/min-height:\s*100%/.test(centerRule), "中心格仍存在循环百分比最小高度");
+  const styleOrder = ["assets/dist/ziwei.bundle.css?v=20261212.11b"];
+  assert(html.includes('rel="preload" as="style" href="'+styleOrder[0]+'"'), '紫微首屏 preload 与正式样式同版');
+  assert(/@media\(min-width:761px\)\{[\s\S]*?\.zw:not\(\.zw-cast\) \.page-intro\{[^}]*--module-scroll-inset/.test(premiumCss) &&
+    premiumCss.includes('.zw:not(.zw-cast) .pm-hero-ring{left:-20px;right:-20px}'), '紫微仅排盘前桌面题头采用顶栏坐标，星环两侧收 20px');
+  assert(premiumCss.includes('.zw main{width:min(1240px,calc(100% - 40px))')&&premiumCss.includes('.zw main{width:calc(100% - 24px)}'),
+    '紫微保持桌面与手机正文宽度');
+  const head = html.slice(0, html.indexOf("</head>"));
+  const styleMarkup = head.slice(head.indexOf("<title>"), head.indexOf("<style>"));
+  assert(JSON.stringify(Array.from(styleMarkup.matchAll(/<link rel="preload" as="style" href="([^"]+)">/g), match => match[1])) === JSON.stringify(styleOrder), "首屏核心样式须在内联样式前预加载并匹配实际版本");
+  assert(JSON.stringify(Array.from(head.matchAll(/<link rel="stylesheet" href="([^"]+)">/g), match => match[1])) === JSON.stringify(styleOrder), "正式样式版本或级联顺序错误");
+  assert(!head.includes("#050812"), "首屏样式保留了被覆盖的旧暗底");
+  for (const panel of ["natal", "luck"]) {
+    assert(html.includes('class="zw-'+panel+' zw-off" data-zw-panel="'+panel+'"') && premiumCss.includes('.zw:not(.zw-cast) [data-zw-panel="'+panel+'"]'), "未排盘时须从原始 HTML 隐藏 "+panel);
+  }
+  assert(/id="personLabel"[^>]*placeholder="姓名或备注（选填）"/.test(html) && /id="birthYear"[^>]*value="1990"/.test(html), "原始姓名提示或出生年份未对齐首页");
+  for (const [control, value, label] of [["Month", 1, "1月"], ["Day", 1, "1日"], ["Hour", 12, "12时"], ["Minute", 0, "00分"]]) {
+    const options = html.match(new RegExp('<select[^>]+id="birth'+control+'"[^>]*>(.*?)</select>'))?.[1];
+    assert(options === '<option value="'+value+'" selected>'+label+'</option>', "原始日期控件未预填 "+control);
+  }
+  const timeOptions = html.match(/id="zwTimeOptions">([\s\S]*?)<\/fieldset>/)?.[1] || "";
+  assert(/<legend id="zwTimeLegend">时间校对<\/legend>/.test(html) && /id="zwSolarOption"[\s\S]*?id="zwSolarHelp"[\s\S]*?<\/span>\s*<label id="zwBeijingOption"[\s\S]*?id="zwSaveChoice"/.test(timeOptions), "原始时间校对控件顺序未对齐首页");
+  assert(/id="birthLocationDisplay" class="zw-location-placeholder">请选择出生地（省 \/ 市 \/ 县区）<\/strong>[\s\S]*?<\/button>\s*<small id="birthLocationCoord" hidden>/.test(html), "原始出生地点提示或坐标控件位置错误");
+  assert(/class="pm-eyebrow" aria-hidden="true"><span class="pm-seal">紫<\/span><span>星曜 · 四化 · 运限<\/span><\/div>\s*<h1 id="page-title"/.test(html) && /\.zw \.sub\{[^}]*min-height:30px/.test(premiumCss), "页头欠缺原始眉题或字幕的最小高度");
+  assert(/\.zw \.ai-actions \.button\.primary\s*\{\s*flex:\s*0 0 auto;\s*margin-left:\s*auto/.test(premiumCss), 'AI 请求按钮在状态清空时应保留宽度');
+  assert(/\.zw \.zw-entry-summary \.zw-term\s*\{\s*white-space:\s*nowrap/.test(premiumCss), '出生资料时间术语应禁止断字');
+  const mobileClear = premiumCss.slice(premiumCss.indexOf('@media (max-width:760px)'));
+  assert(/html\[data-density="clear"\] \.zw \.chart-grid\{--palace-row:112px/.test(mobileClear), "手机简洁宫格高度错误");
+  assert(mobileClear.includes('.palace-layer-support .minor-stars-key{display:flex;flex-wrap:wrap;gap:0 .25rem;max-height:2.7em;overflow:hidden}'), "手机简洁关键辅煞显示规则缺失");
+  assert(mobileClear.includes('.palace-layer-major .star-badge[class*="brightness-"]{display:inline;') && mobileClear.includes('font-size:9px;line-height:1;vertical-align:super;'), "手机简洁主星亮度小字缺失");
   assert(html.includes('src="vendor/iztro/2.5.8/iztro.min.js"'), "页面未使用本地 iztro");
-  assert(html.includes('src="birth-time.js?v=20261110.3"') && html.includes('src="ziwei-engine.js?v=20261110.3"') && html.includes('src="ziwei-page.js?v=20261117.5"'), "紫微改动脚本缺少发布缓存版本");
+  assert(html.includes('src="assets/dist/shared-boot.bundle.js?v=20261212.11b"') && html.includes('src="ziwei-engine.js?v=20261107.1"') && html.includes('src="ziwei-page.js?v=20261212.11b"'), "紫微改动脚本缺少本地预览缓存版本");
+  assert((html.match(/id="recordList"/g) || []).length === 1 && html.includes('id="zwHomeTabs"'), "首页与排盘后须共用一份记录 DOM");
+  assert(/value="trueSolar" checked/.test(html) && /id="emptyState" hidden/.test(html) && html.includes('id="zwBirthTimeUnknown"'), "首页真太阳时或未知时辰入口缺失");
+  assert(html.includes('>紫微排盘</button>') && html.includes('class="zw-entry-guide"') && premiumCss.includes('.zw:not(.zw-cast) :is(#zwHomeTabs,#entryCard,#zwHomeRecords){max-width:1048px') && premiumCss.includes('.zw:not(.zw-cast) #zwHomeTabs button.active{color:var(--zw-indigo);background:transparent;'), "首页布局或底线页签透明底样式缺失");
   assert(pageSource.includes("成立依据—制约条件—运限触发") && pageSource.includes("四化是星曜的属性"), "AI 缺少条件式结构解读约束");
   assert(html.includes("大限宫干沿用本命原宫干") && html.includes("01:00 起丑") && html.includes("03:00 起寅") && html.includes("23:00 起晚子"), "页面没有公开大限宫干与时辰整点规则");
   assert(!/https?:\/\/[^"']+\.(?:js|css)/i.test(html), "页面含远程脚本或样式");
   assert(html.includes("[hidden] { display: none !important; }"), "缺少 hidden 样式修复");
   assert(html.includes("@media (prefers-reduced-motion: reduce)"), "缺少减少动态效果支持");
-  assert(/href="index\.html">奇门<\/a>[\s\S]*href="bazi\.html">八字<\/a>[\s\S]*href="liuyao\.html">六爻<\/a>[\s\S]*href="ziwei\.html" aria-current="page">紫微<\/a>[\s\S]*href="daily\.html">日运<\/a>/.test(html), "紫微页面缺少统一五模块导航");
-  assert(html.includes('src="deepseek-client.js?v=20261105.4"') && pageSource.includes("window.DeepSeekClient.requestFinal"), "紫微 AI 未使用共享最终回答兜底");
+  require('./check-module-nav.cjs')(html, 'ziwei.html');
+  assert(html.includes('src="assets/dist/shared-boot.bundle.js?v=20261212.11b"') && pageSource.includes("window.DeepSeekClient.requestFinal"), "紫微 AI 未使用共享最终回答兜底");
   assert(pageSource.includes("const AI_MODEL = window.DeepSeekClient.MODEL"), "紫微 AI 模型未使用共享配置");
   assert(pageSource.includes('const STORAGE_KEY = "ziwei_records_v1"'), "记录存储键错误");
   assert(html.includes('id="autoSaveBuild"') && html.includes('id="newBirth"') && html.includes('id="entrySave"'), "缺少自动保存、新建或手动保存命盘入口");
@@ -309,46 +355,47 @@ function runPageContracts() {
   assert(!html.includes('id="exportRecords"') && !html.includes('id="importRecords"'), "记录区仍有导入导出入口");
   assert(pageSource.includes('<details class="turn"') && pageSource.includes('<summary class="turn-question">') && pageSource.includes('state.collapsedTurns'), "AI 回答缺少原生折叠及会话内状态保持");
   assert(pageSource.includes('data-delete-turn=') && pageSource.includes('event.stopPropagation()') && pageSource.includes('if (!saveRecords()) Object.assign(record, previous)'), "AI 删除入口或存储失败回滚缺失");
-  assert(!/API_KEY_STORAGE|apiKey|API Key/.test(pageSource), '紫微仍有用户密钥代码');
-  assert(pageSource.includes("maxTokens: 4096"), "紫微输出长度应匹配 Worker 上限");
+  assert(!/API_KEY_STORAGE|apiKey/.test(pageSource), "紫微不得请求或读取用户密钥");
+  assert(pageSource.includes("maxTokens: 4096"), "紫微思考模式输出额度不足");
   assert(pageSource.includes("本地存储失败，记录没有被静默截断"), "存储异常提示缺失");
   assert(html.includes('id="locationSearch"') && html.includes('id="solarPreview"'), "真太阳时地点选择或预览缺失");
   assert(html.includes('id="aiPresetQuestions"') && html.includes(".ai-preset-list"), "AI 预设问法界面缺失");
   assert(html.includes('id="aiMode"') && ["comprehensive", "natal", "career", "wealth", "relationship", "wellbeing", "decadal", "yearly", "conclusion"].every((mode) => html.includes(`value="${mode}"`)), "AI 分析模式不完整");
-  assert(!/apiKey|API Key/.test(html) && !html.includes('<details class="zw-ai-settings"') && !html.includes('id="aiModeSummary"'), 'AI 设置保持直显并移除密钥入口');
+  assert(!html.includes('id="openApiKey"') && !html.includes('<dialog id="apiKeyDialog"') && !html.includes('<details class="zw-ai-settings"') && !html.includes('id="aiModeSummary"'), "旧密钥入口不得重新挂载");
   assert(pageSource.includes('elements.aiQuestion.value = questions[') && !pageSource.includes('button.addEventListener("click", () => askAi'), "AI 预设问法应只填充输入框而不自动发送");
   assert(pageSource.includes('elements.aiMode.addEventListener("change", renderAiPresetQuestions)') && !pageSource.includes('elements.aiMode.addEventListener("change", buildFromForm'), "切换 AI 模式不应重新排盘");
-  assert(pageSource.includes("data-evidence-palace") && pageSource.includes("selectPalace(palaceIndex)"), "AI 证据不能定位回命盘宫位");
+  assert(!pageSource.includes("data-evidence-palace") && pageSource.includes("cleanZiweiAnswer(turn.answer)"), "AI 回答不再显示证据跳转，旧上下文仍清理");
   assert(html.includes(".relation-svg") && pageSource.includes("relationSvg(relations)"), "三方四正线缺失");
   assert(html.includes("--jade: #18765f") && html.includes("--blue: #2f67a5") && html.includes("--red: #b74340"), "明亮主题语义色缺失");
-  assert(html.includes('html[data-theme="dark"]') && html.includes('data-theme-choice="light"') && html.includes('data-theme-choice="dark"'), "明暗主题切换缺失");
+  assert(!/id="theme(?:Light|Dark)"|data-theme-choice=|class="segmented-control theme-control"/.test(html) && !/themeLight|themeDark|applyTheme/.test(pageSource), "主题切换控件或事件路径仍存在");
+  assert(!html.includes("ziwei_theme_v1") && !pageSource.includes("ziwei_theme_v1") && !pageSource.includes("THEME_STORAGE_KEY"), "页面仍在使用主题存储偏好");
+  assert(html.includes('html[data-theme="dark"]') && fs.readFileSync(path.join(ROOT, "ziwei-premium.css"), "utf8").includes('html[data-theme="dark"]'), "夜色 CSS 规则应保留");
   assert(html.includes('data-density-choice="clear"') && html.includes('data-density-choice="pro"') && html.includes('html[data-density="clear"] .density-detailed'), "清晰与专业密度切换缺失");
   assert(html.includes(".star { gap: .25rem; color: var(--ivory); font-size: 18px") && html.includes(".minor-star { font-size: 14px") && html.includes(".star { font-size: 16px; }") && html.includes(".minor-star { font-size: 13px; }"), "单宫桌面或手机字号层级缺失");
   assert(pageSource.includes('palace-layer palace-layer-major') && pageSource.includes('palace-layer palace-layer-support') && pageSource.includes('cycle-primary') && pageSource.includes('cycle-small-limit'), "单宫主曜、辅曜和运限层级结构缺失");
   assert(html.includes(".palace-layer-major") && html.includes(".palace-layer-support") && html.includes(".cycle-primary") && html.includes(".cycle-label"), "单宫层级视觉样式缺失");
   assert(html.includes('.palace .star-badge[class*="mutagen-"]') && html.includes(".star-badge.mutagen-lu") && html.includes(".star-badge.mutagen-quan") && html.includes(".star-badge.mutagen-ke") && html.includes(".star-badge.mutagen-ji") && html.includes("border-radius: 6px 6px 6px 2px"), "宫内四化独立方印样式缺失");
-  assert(html.includes('html[data-density="pro"] .chart-grid { width: 760px; min-width: 760px;') && !html.includes("min-width: 1000px") && html.includes(".chart-viewport") && html.includes("overflow: auto") && !html.includes("grid-row: auto !important"), "手机命盘未保持完整四列或不能独立横向滑动");
+  const mobileViewport = html.slice(html.indexOf('.chart-viewport { touch-action: pan-x pan-y; }'), html.indexOf('@media (max-width: 390px)', html.indexOf('.chart-viewport { touch-action: pan-x pan-y; }')));
+  assert(mobileViewport.includes('html[data-density="pro"] .chart-grid { width: 760px; min-width: 760px;') &&
+    /html\[data-density="pro"\] \.chart-viewport\.is-zoomed\s*\{\s*overflow:\s*auto;\s*overscroll-behavior:\s*contain;/.test(mobileViewport) &&
+    /html\[data-density="pro"\] \.chart-viewport\s*\{\s*overflow:\s*hidden;\s*overscroll-behavior:\s*auto;/.test(mobileViewport) &&
+    !html.includes("min-width: 1000px") && !html.includes("grid-row: auto !important"), "手机详细命盘仅在放大态独立滚动");
+  assert(/@media\(min-width:761px\)\s*\{\s*\.zw \.chart-viewport\s*\{overflow:visible;overscroll-behavior:auto\}/.test(premiumCss), "桌面命盘窗口须把滚轮交还给页面");
   assert(!/id="chartZoom(?:Out|Reset|In)"|chart-zoom-control/.test(html) && pageSource.includes("function chartFitZoom") && pageSource.includes("CHART_PRO_MOBILE_WIDTH = 760") && pageSource.includes("elements.chartGrid.style.zoom"), "手机适屏缩放缺失或旧按钮未删除");
   assert(html.includes('class="zw-pinch-hint"') && html.includes('双指张开可放大细看'), "手机详细盘手势提示缺失");
   assert(pageSource.includes("function beginChartPinch") && pageSource.includes("function moveChartPinch") && pageSource.includes('addEventListener("touchmove", moveChartPinch, { passive: false })') && html.includes("touch-action: pan-x pan-y"), "手机命盘双指缩放缺失");
 
-  assert(!/min-height:\s*100%/.test(html.match(/\.center-content\s*\{[^}]*\}/)[0]), "中心格仍存在循环百分比高度");
-  const mobileCss = fs.readFileSync(path.join(ROOT, "ziwei-premium.css"), "utf8");
-  assert(html.includes('ziwei-premium.css?v=20261117.3'), "紫微样式缺少发布缓存版本");
-  assert(mobileCss.includes('--palace-row:112px') && mobileCss.includes('.palace-layer-support .minor-stars-key{display:flex;') && mobileCss.includes('.palace-layer-major .star-badge[class*="brightness-"]{display:inline;'), "手机清晰密度样式缺失");
-  const sandbox = createPageSandbox(pageSource);
+  const sandbox = createPageSandbox(pageSource, [["ziwei_theme_v1", "dark"]]);
+  assert(sandbox.document.documentElement.dataset.theme === "light", "已有夜色存储时页面启动未固定明亮");
+  assert(sandbox.localStorage.getItem("ziwei_theme_v1") === "dark", "启动不应覆盖已有夜色存储");
+  const headScript = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+  const headDocument = { documentElement: { dataset: {} } };
+  vm.runInNewContext(headScript, { document: headDocument, localStorage: sandbox.localStorage });
+  assert(headDocument.documentElement.dataset.theme === "light", "头部同步脚本未忽略已有夜色存储");
   const pageTest = sandbox.ZiweiPageTest;
   assert(pageTest.STORAGE_KEY === "ziwei_records_v1", "页面测试接口存储键错误");
-  assert(pageTest.THEME_STORAGE_KEY === "ziwei_theme_v1" && pageTest.DENSITY_STORAGE_KEY === "ziwei_density_v1", "显示偏好存储键错误");
-  assert(pageTest.normalizeDisplayPreference("dark", ["light", "dark"], "light") === "dark", "合法主题偏好被错误回退");
-  assert(pageTest.normalizeDisplayPreference("unknown", ["light", "dark"], "light") === "light", "非法主题偏好没有回退");
-  const preferenceMemory = new Map();
-  const preferenceStorage = { getItem: (key) => preferenceMemory.get(key) ?? null, setItem: (key, value) => preferenceMemory.set(key, value) };
-  assert(pageTest.writeDisplayPreference(preferenceStorage, pageTest.THEME_STORAGE_KEY, "dark") === true, "主题偏好保存失败");
-  assert(pageTest.readDisplayPreference(preferenceStorage, pageTest.THEME_STORAGE_KEY, ["light", "dark"], "light") === "dark", "主题偏好恢复失败");
-  assert(pageTest.readDisplayPreference({ getItem() { throw new Error("denied"); } }, pageTest.THEME_STORAGE_KEY, ["light", "dark"], "light") === "light", "主题存储异常未安全回退");
+  assert(pageTest.DENSITY_STORAGE_KEY === "ziwei_density_v1", "密度偏好存储键错误");
   assert(pageTest.writeDisplayPreference({ setItem() { throw new Error("denied"); } }, pageTest.DENSITY_STORAGE_KEY, "pro") === false, "密度存储异常未安全处理");
-  assert(pageTest.applyTheme("dark", false) === "dark" && sandbox.document.documentElement.dataset.theme === "dark", "夜色主题应用失败");
   assert(pageTest.applyDensity("pro", false) === "pro" && sandbox.document.documentElement.dataset.density === "pro", "专业密度应用失败");
   assert(pageTest.normalizeChartZoom(0.1) === 1 && pageTest.normalizeChartZoom(1.26) === 1.26 && pageTest.normalizeChartZoom(9) === 1.5 && pageTest.normalizeChartZoom("bad") === 1, "桌面缩放边界错误");
   sandbox.matchMedia = () => ({ matches: true, addEventListener() {} });
@@ -356,15 +403,20 @@ function runPageContracts() {
   assert(pageTest.chartFitZoom() === 0.455 && pageTest.normalizeChartZoom(0.1) === 0.455 && pageTest.normalizeChartZoom(0.455) === 0.455, "手机整盘适屏下限不精确");
   pageTest.applyChartZoom(1.5);
   assert(sandbox.document.getElementById("chartViewport").style.height === "618px", "放大未锁定适屏高度");
-  sandbox.innerHeight = 600;
-  sandbox.listeners.resize();
-  assert(sandbox.chartState.chartZoom === 1.5 && sandbox.document.getElementById("chartGrid").style.zoom === "1.5" && sandbox.frames.length === 0, "仅高度变化重置了用户缩放");
-  sandbox.innerWidth = 390;
-  sandbox.listeners.resize();
-  assert(sandbox.frames.length === 1, "宽度变化未安排适屏复位");
-  sandbox.frames.shift()();
-  assert(sandbox.chartState.chartZoom === 0.455 && sandbox.document.getElementById("chartGrid").style.zoom === "0.455", "宽度变化后未回到适屏");
+  sandbox.innerHeight = 740;
+  sandbox.dispatchEvent({ type: "resize" });
+  sandbox.flushAnimationFrames();
+  assert(pageTest.chartZoom === 1.5 && sandbox.document.getElementById("chartGrid").style.zoom === "1.5", "仅高度变化不应重置放大");
+  assert(sandbox.document.getElementById("chartViewport").style.height === "618px", "仅高度变化不应清除锁定高度");
+  sandbox.innerWidth = 360;
+  sandbox.document.getElementById("chartViewport").clientWidth = 316;
+  sandbox.dispatchEvent({ type: "resize" });
+  sandbox.flushAnimationFrames();
+  assert(pageTest.chartZoom === pageTest.chartFitZoom() && Number(sandbox.document.getElementById("chartGrid").style.zoom) === pageTest.chartFitZoom(), "宽度变化未恢复适屏");
   pageTest.applyChartZoom(1.5);
+  sandbox.dispatchEvent({ type: "resize" });
+  sandbox.flushAnimationFrames();
+  assert(pageTest.chartZoom === 1.5, "宽度基准未更新，重复 resize 重置了放大");
   pageTest.applyDensity("clear", false);
   assert(sandbox.document.getElementById("chartGrid").style.zoom === "" && sandbox.document.getElementById("chartViewport").style.height === "", "详细 150% 切简洁未清除缩放或高度");
   assert(pageTest.touchDistance([{ clientX: 0, clientY: 0 }, { clientX: 3, clientY: 4 }]) === 5, "命盘双指距离计算错误");
@@ -408,7 +460,7 @@ function runPageContracts() {
   const messages = pageTest.buildAiMessages("测试问题", [{ question: "上一问", answer: "上一答 [D01]" }], snapshot, horoscopeForAi, soulIndex, "comprehensive");
   assert(messages.some((message) => message.content === "上一问") && messages.some((message) => message.content.includes("上一答")), "连续对话上下文缺失");
   assert(messages.some((message) => message.content.includes("历史回答仅用于保持对话语义") && !message.content.includes("[D01]")), "历史运限证据编号污染当前冻结盘");
-  assert(["## 一句话总结", "## 重点关注", "## 顺的地方", "## 要留意的", "## 建议怎么做", "## 依据"].every((h) => messages[0].content.includes(h)) && messages[0].content.includes("前五段正文里不得出现任何证据编号") && messages[0].content.includes("括号里用几个字解释"), "AI 白话五段 + 依据结构约束缺失");
+  assert(!messages[0].content.includes("## 依据") && messages[0].content.includes("括号里用几个字解释"), "回答可简短，仍清楚解释术语");
   assert(messages[0].content.includes("整张命盘") && messages[0].content.includes("不得套用六爻的一事一问"), "AI 被错误限制为单一主题");
   assert(messages[0].content.includes("六组对宫轴") && messages.some((message) => message.content.includes('"decadalStemMethod":"use natal palace heavenly stem; no direction-based re-layout"')), "AI 没有收到对宫轴或大限宫干规则");
   assert(messages[0].content.includes("不得混入中州派"), "AI 门派隔离约束缺失");
@@ -444,7 +496,7 @@ function runPageContracts() {
     const context = JSON.parse(messages[1].content.split("\n").slice(1).join("\n"));
     assert(context.readingStyle.id === style && context.analysisMode.id === "career", "解读方向与方式未独立发送");
     assert(messages.at(-1).content.includes(pageTest.aiStyleLabel(style)), "解读方式未影响最终请求");
-    assert(messages[0].content.includes("六个标题") && messages[0].content.includes("不限制用户同时询问多个生活领域"), "解读方式破坏证据结构或全盘合参边界");
+    assert(!messages[0].content.includes("六个标题") && messages[0].content.includes("不限制用户同时询问多个生活领域"), "解读方式破坏证据结构或全盘合参边界");
   }
   const presetQuestions = pageTest.aiPresetQuestions(snapshot, horoscopeForAi, soulIndex, "comprehensive");
   const directions = ["comprehensive", "natal", "career", "wealth", "relationship", "wellbeing", "decadal", "yearly"];
@@ -470,69 +522,32 @@ function runPageContracts() {
   assert(!natalMessages.at(-1).content.includes("运限只用于说明当下") && natalMessages.at(-1).content.includes("不要推断未提供的运限"), "纯本命分析模式仍含有相互矛盾的运限说明");
   const natalPresets = pageTest.aiPresetQuestions(snapshot, null, soulIndex, "natal");
   assert(natalPresets.length === 6 && !natalPresets.some((question) => question.includes("当前大限") || question.includes("当前流年")), "纯本命预设问题仍强制要求运限");
-  const validAnswer = [
-    "## 一句话总结", "今年重心在工作与家里。", "## 重点关注", "今年事业被推到台前。", "## 顺的地方", "外面的人脉帮得上忙。", "## 要留意的", "家里的事容易操心。", "## 建议怎么做", "先稳住节奏。这是传统解读，需要结合现实验证。",
-    "## 依据", "- 一句话总结：[P01] [N01]", "- 重点关注：[D01] [Y01] [D02] [Y02]", "- 顺的地方：[P02] [P03]", "- 要留意的：[P04] [P05]", "- 建议怎么做：[R01]",
-  ].join("\n");
-  const validAnswerCheck = pageTest.validateAiAnswer(validAnswer, evidence);
-  assert(validAnswerCheck.valid, `合格 AI 回答未通过结构与证据校验：${validAnswerCheck.errors.join("；")}`);
-  const validNatalAnswer = [
-    "## 一句话总结", "本命主线清楚。", "## 重点关注", "未提供运限，只看本命。", "## 顺的地方", "有贵人。", "## 要留意的", "容易操心。", "## 建议怎么做", "多沟通。这是传统解读，需要结合现实验证。",
-    "## 依据", "- 一句话总结：[P01] [P02]", "- 重点关注：[N01]", "- 顺的地方：[P03] [P04]", "- 要留意的：[P05] [P06]", "- 建议怎么做：[R01]",
-  ].join("\n");
-  const validNatalAnswerCheck = pageTest.validateAiAnswer(validNatalAnswer, natalEvidence);
-  assert(validNatalAnswerCheck.valid, `纯本命回答被错误要求引用运限：${validNatalAnswerCheck.errors.join("；")}`);
-  const invalidAnswer = validAnswer.replace("[Y01]", "[Z99]");
-  assert(!pageTest.validateAiAnswer(invalidAnswer, evidence).valid && pageTest.validateAiAnswer(invalidAnswer, evidence).errors.some((error) => error.includes("不存在的证据")), "虚构证据编号未被拦截");
-  const answerMarkup = pageTest.renderAiAnswer(validAnswer, evidence.references);
-  assert(answerMarkup.includes("<h3>一句话总结</h3>") && answerMarkup.includes('data-evidence-palace=') && answerMarkup.includes('<details class="ai-basis">'), "AI 结构化回答或可点击证据渲染失败");
-  // 2026-11-02 白话渲染：正文不出现编号，加粗正常，旧格式回答也折叠编号
-  const bodyOf = (markup) => markup.split('<details class="ai-basis">')[0];
-  assert(!/\[[A-Z]\d{2}\]/.test(bodyOf(answerMarkup)) && answerMarkup.includes("依据（点开核对）"), "新格式回答正文仍有证据编号");
-  const oldAnswer = ["## 总论", "这张盘的主线是命迁轴 [P01] [P07]（[R10]）；官禄表达 [P05]。", "## 关键结构", "1. **命迁轴：空宫借迁移。** 成立依据：命宫无主星 [P01]；迁移宫天同 [P07]。", "- **要点**：家宅 [D01][Y01]"].join("\n");
-  const oldMarkup = pageTest.renderAiAnswer(oldAnswer, evidence.references);
-  assert(!/\[[A-Z]\d{2}\]/.test(bodyOf(oldMarkup)) && !bodyOf(oldMarkup).includes("**") && oldMarkup.includes("<strong>命迁轴：空宫借迁移。</strong>") && oldMarkup.includes("<h3>总论</h3>"), "旧格式回答未清理行内编号或加粗");
-  assert(["P01", "P07", "R10", "P05", "D01", "Y01"].every((id) => oldMarkup.split('<details class="ai-basis">')[1].includes(`[${id}]`)) && !bodyOf(oldMarkup).includes("（）"), "旧格式编号未收进依据");
-  const p01 = evidence.references.find((r) => r.id === "P01");
-  assert(p01.fact && oldMarkup.includes(p01.fact.slice(0, 20).replace(/&/g, "&amp;")), "依据未列出证据原文");
-  const inlineAnswer = validAnswer.replace("今年重心在工作与家里。", "今年重心在工作与家里 [P09]。");
-  assert(pageTest.validateAiAnswer(inlineAnswer, evidence).valid && !bodyOf(pageTest.renderAiAnswer(inlineAnswer, evidence.references)).includes("[P09]"), "正文夹带编号时应被渲染清理");
-  const oneSided = validAnswer.replace("- 要留意的：[P04] [P05]", "- 要留意的：");
-  assert(!pageTest.validateAiAnswer(oneSided, evidence).valid, "缺少要留意的依据未被拦截");
-  const noLuck = validAnswer.replace("- 重点关注：[D01] [Y01] [D02] [Y02]", "- 重点关注：[P06]");
-  assert(!pageTest.validateAiAnswer(noLuck, evidence).hard, "大限/流年依据写在别处时不应被硬性拒绝");
-  // 2026-11-02 真实 DeepSeek 失败形态：重点关注只引流年、正文夹编号、【】括号、### 标题、多出一节 → 只算格式问题，可显示
-  const realLike = [
-    "### 一句话总结", "这几年重心在工作和家里【P05】。", "### 重点关注", "今年事业被推到台前（流年命宫在官禄宫）［Y01］【Y02】。", "**顺的地方**", "外面人脉帮得上忙 [P07]。",
-    "### 要留意的：", "家里的事容易操心 [P04]。", "### 建议怎么做", "先稳住节奏。", "### 补充说明", "以上为传统解读。",
-    "### 依据", "- 一句话总结：P05、N01", "- 重点关注：【Y01】【Y02】", "- 顺的地方：[P07]", "- 要留意的：[P04] [D02]", "- 建议怎么做：[R01]",
-  ].join("\n");
-  const realCheck = pageTest.validateAiAnswer(realLike, evidence);
-  assert(!realCheck.hard && realCheck.valid, `真实格式偏差被拒绝：${realCheck.errors.join("；")}`);
-  const normalized = pageTest.normalizeAiAnswer(realLike);
-  assert(/^## 顺的地方$/m.test(normalized) && /^## 要留意的$/m.test(normalized) && normalized.includes("[N01]") && normalized.includes("[Y02]") && !/[【】［］]/.test(normalized), "格式规范化失败");
-  const realMarkup = pageTest.renderAiAnswer(normalized, evidence.references);
-  assert(!/\[[A-Z]\d{2}\]|【|】/.test(bodyOf(realMarkup)) && realMarkup.includes("<h3>补充说明</h3>"), "真实格式回答渲染后仍有编号");
-  const sparse = ["## 一句话总结", "今年重心在工作 [Y01]。", "## 要留意的", "家里 [P04]。"].join("\n");
-  const sparseCheck = pageTest.validateAiAnswer(sparse, evidence);
-  assert(!sparseCheck.valid && !sparseCheck.hard && sparseCheck.softErrors.length, "格式不全的回答应显示并标记，而不是拒绝");
-  assert(pageTest.validateAiAnswer(realLike.replace("[P07]", "[P99]"), evidence).hard, "虚构证据编号必须硬性拒绝");
-  assert(pageTest.validateAiAnswer("## 一句话总结\n没有任何依据。", evidence).hard, "完全没有依据编号必须硬性拒绝");
-  assert(messages[0].content.includes("## 依据\n- 一句话总结：[P01] [N01]\n- 重点关注："), "提示词缺少依据行的字面示例");
+  for(const answer of ["先观察近况，再核对条件。","## 一句话总结\n可按本命看。","简答 【P01】。"]){
+    assert(pageTest.validateAiAnswer(answer,evidence).valid,"无编号、无固定结构的简答都能通过");
+  }
+  for(const bad of ["[Z99]","【Z99】","［Z99］","   ","## 一句话总结\n## 依据\n[P01]"]){
+    assert(pageTest.validateAiAnswer(bad,evidence).hard,"虚假编号和无正文仍须拒绝: "+bad);
+  }
+  for(const basis of ["## 依据","### 依据","**依据**"]){
+    const old="## 总论\n**命迁轴** [P01]（【R10】） <script>\n"+basis+"\n- OLD_ONLY P01\n#### 保持隐藏\n## 补充说明\n后续内容 ［Y01］";
+    const markup=pageTest.renderAiAnswer(old);
+    assert(markup.includes("<strong>命迁轴</strong>")&&markup.includes("&lt;script&gt;")&&markup.includes("后续内容"),"旧格式保留正文并安全转义");
+    assert(!/OLD_ONLY|保持隐藏|[P]01|\[Y01\]|ai-basis/.test(markup),"旧编号和依据节已清理");
+    const followup=pageTest.buildAiMessages("继续",[{question:"先前",answer:old}],snapshot,horoscopeForAi,soulIndex,"comprehensive");
+    assert(followup.some(message=>message.content.includes("后续内容")&&!message.content.includes("OLD_ONLY")),"历史上下文已使用和显示一致的清理规则");
+  }
   const premiumSrc = fs.readFileSync(path.join(ROOT, "ziwei-premium.js"), "utf8");
   assert(premiumSrc.includes("observer.takeRecords()") && /contains\("error"\) \? 7000 : 4200/.test(premiumSrc) && premiumSrc.includes('addEventListener("click", hide)'), "提示条不会自动收起或无法关闭");
   const pageSrc = fs.readFileSync(PAGE_PATH, "utf8");
-  assert(pageSrc.includes("turn.formatWarning = validation.softErrors") && pageSrc.includes("未完全按格式/依据不全，仅供参考") && pageSrc.includes("if (validation.hard) throw"), "格式不全回答未标记显示或硬性校验缺失");
+  assert(!pageSrc.includes("ai-format-note") && !pageSrc.includes("turn.model") && pageSrc.includes("if (validation.hard) throw"), "去掉格式黄条与模型名，保留硬拦截");
   const soulRelations = pageTest.palaceRelations(snapshot.natal.palaces, soulIndex);
   assert([soulRelations.target.name, soulRelations.opposite.name, soulRelations.wealth.name, soulRelations.career.name].sort().join("|") === ["命宫", "迁移", "财帛", "官禄"].sort().join("|"), "命财官迁关系错误");
   assert(pageTest.starTypeClass({ type: "tough" }) === "star-tough" && pageTest.starTypeClass({ type: "soft" }) === "star-soft", "星曜类别颜色映射错误");
   assert(pageTest.brightnessClass("庙") === "miao" && pageTest.brightnessClass("陷") === "xian", "亮度颜色映射错误");
   assert(pageTest.mutagenClass("禄") === "lu" && pageTest.mutagenClass("忌") === "ji", "四化颜色映射错误");
   assert(pageTest.LOCATIONS.some((location) => location.name.includes("昆明")) && pageTest.LOCATIONS.some((location) => location.name.includes("师宗")), "八字同口径本地地点数据缺失");
-  assert(pageTest.customLocationFromValues("测试地", "121.4737").lng === 121.4737, "自定义经度解析错误");
-  let invalidLongitude = null;
-  try { pageTest.customLocationFromValues("错误地", "181"); } catch (error) { invalidLongitude = error; }
-  assert(Boolean(invalidLongitude), "无效自定义经度未拦截");
+  assert(!html.includes('id="customLongitude"') && !html.includes('src="china-locations.js') && pageSource.includes('AssetLoader.load("locations")'), "出生地必须按需使用共享本地搜索");
+  assert(html.indexOf('src="vendor/iztro/2.5.8/iztro.min.js"') < html.indexOf('src="ziwei-engine.js'), "紫微命盘内核须保留同步加载顺序");
   const legacyLocation = pageTest.normalizeStoredLocation({ longitude: "102.7183" });
   assert(legacyLocation.name === "自定义地点" && legacyLocation.lng === 102.7183, "旧记录经度兼容失败");
   const storedLocation = pageTest.normalizeStoredLocation({ location: { name: "云南省 昆明市", lng: 102.7183, lat: 25.0389 } });
@@ -582,10 +597,15 @@ function runPageContracts() {
 
 function runBaselineIsolation() {
   const childProcess = require("child_process");
-  const tracked = childProcess.execFileSync("git", ["diff", "--name-only", "main", "--", "qimen.js"], { cwd: ROOT, encoding: "utf8" }).trim();
-  assert(tracked === "", `非本次范围的旧模块计算内核出现改动：${tracked}`);
+  const originalQimen = vm.createContext({});
+  const currentQimen = vm.createContext({});
+  vm.runInContext(childProcess.execFileSync("git", ["show", "main:qimen.js"], { cwd: ROOT, encoding: "utf8" }), originalQimen);
+  vm.runInContext(fs.readFileSync(path.join(ROOT, "qimen.js"), "utf8"), currentQimen);
+  for (const name of ["determineJu", "getJuJieQiIndex", "getCurrentJuJieQi", "getDayGZ", "getHourGZ", "getZhiFu", "getZhiShi"]) {
+    assert(vm.runInContext(`${name}.toString()`, originalQimen) === vm.runInContext(`${name}.toString()`, currentQimen), `奇门定局、日时、值符值使规则出现改动：${name}`);
+  }
+  assert(vm.runInContext("JSON.stringify(JU_JIE_QI_STARTS)", originalQimen) === vm.runInContext("JSON.stringify(JU_JIE_QI_STARTS)", currentQimen), "奇门定局交节表出现改动");
   // 2026-11-01 六爻规则升级后，liuyao-engine.js 允许新增标签与断卦规则，但装卦内核（纳甲、六亲、世应、六神、伏神、变卦）必须与 main 完全一致。
-  const vm = require("vm");
   const loadEngine = (source) => { const sandbox = { module: { exports: {} } }; sandbox.globalThis = sandbox; vm.runInNewContext(source, sandbox); return sandbox.module.exports; };
   const baseEngine = loadEngine(childProcess.execFileSync("git", ["show", "main:liuyao-engine.js"], { cwd: ROOT, encoding: "utf8" }));
   const liveEngine = loadEngine(fs.readFileSync(path.join(ROOT, "liuyao-engine.js"), "utf8"));
@@ -604,10 +624,10 @@ function runBaselineIsolation() {
 
 // 2026-11-02 星夜视觉层：宫干飞化、图层开关、手机不横向溢出（只校验展示层纯函数与静态契约）。
 function runPremiumContracts() {
-  const premium = require("./ziwei-premium.js");
+  const premium = require("../ziwei-premium.js");
   const html = fs.readFileSync(HTML_PATH, "utf8");
   const css = fs.readFileSync(path.join(ROOT, "ziwei-premium.css"), "utf8");
-  for (const needle of ['href="premium-base.css', 'href="ziwei-premium.css', 'src="premium-base.js', 'src="ziwei-premium.js', 'data-zw-layer="rel"', 'data-zw-layer="birth"', 'data-zw-layer="fly"', 'data-zw-layer="luck"']) {
+  for (const needle of ['href="assets/dist/ziwei.bundle.css', 'src="assets/dist/shared-ui.bundle.js', 'src="ziwei-premium.js', 'data-zw-layer="rel"', 'data-zw-layer="birth"', 'data-zw-layer="fly"', 'data-zw-layer="luck"']) {
     assert(html.includes(needle), `紫微页缺少星夜视觉层：${needle}`);
   }
   assert(/@media[^{]*max-width:\s*[4-8]\d\dpx[\s\S]*\.chart-grid[^{]*\{[^}]*min-width:\s*0/.test(css), "手机宽度下命盘未取消最小宽度，会出现横向拖动");
@@ -657,8 +677,8 @@ function runPremiumContracts() {
 // 2026-11-02 新手白话词典：词条完整、页面术语可解析、「在你的盘上」与盘面数据一致。
 function runGlossaryContracts() {
   global.iztro = iztro;
-  const glossary = require("./ziwei-glossary.js");
-  const premium = require("./ziwei-premium.js");
+  const glossary = require("../ziwei-glossary.js");
+  const premium = require("../ziwei-premium.js");
   const html = fs.readFileSync(HTML_PATH, "utf8");
   const css = fs.readFileSync(path.join(ROOT, "ziwei-premium.css"), "utf8");
   assert(html.includes('src="ziwei-glossary.js') && html.indexOf('src="ziwei-glossary.js') > html.indexOf('src="ziwei-premium.js'), "词典脚本未在星夜视觉层之后加载");
