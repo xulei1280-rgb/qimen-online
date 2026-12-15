@@ -82,8 +82,15 @@ async function run() {
     p.on('console',e=>{if(e.type()==='error'&&!(quota404&&e.text().includes('404')))issues.push(p.url()+': '+e.text());});
     return p;
   }
+  async function dismissTourIfOpen(p) {
+    const skip = p.locator('#siteGuideTour .sgt-skip');
+    if (await skip.isVisible().catch(() => false)) {
+      await skip.click();
+      await p.locator('#siteGuideTour').waitFor({ state: 'detached' });
+    }
+  }
   async function cast(p,file) {
-    if(file==='index'){await p.locator('#qimenCast').click();assert(await p.evaluate(()=>Boolean(plateData)));}
+    if(file==='index'){await dismissTourIfOpen(p);await p.locator('#qimenCast').click();assert(await p.evaluate(()=>Boolean(plateData)));}
     if(file==='bazi'){await p.locator('#useBeijingTime').check();await p.locator('#btnBuild').click();await p.locator('#resultArea').waitFor();}
     if(file==='liuyao')await p.evaluate(()=>{document.getElementById('question').value='是否适合调整计划？';finishCast('manual',[6,9,6,9,6,9],collectMeta())});
     if(file==='ziwei'){await p.locator('#zwBeijingOption input').check();await p.locator('#zwBuildBirth').click();await p.locator('#chartPanel').waitFor();}
@@ -122,6 +129,11 @@ async function run() {
       const ctx=await context(width);
       for(const file of pages) await task(ctx,file+'-'+width,async p=>{
         await p.goto(base+'/new/'+file+'.html');
+        if (file === 'index') {
+          await p.locator('#siteGuideTour').waitFor({ state: 'visible' });
+          await p.locator('#siteGuideTour .sgt-skip').click();
+          await p.locator('#siteGuideTour').waitFor({ state: 'detached' });
+        }
         assert.equal(await p.locator('footer.site-notice').count(),1);
         assert.equal(await p.locator('#service-drawer').count(),1);
         assert.equal(await p.locator('.module-nav').count(),1);
@@ -158,7 +170,7 @@ async function run() {
         }
         return 'pass';
       });
-      const firstPaint={index:['.top','#qmSetup','#year'],bazi:['.top','#entryPanel','#birthYear'],liuyao:['.top','#question','#castTime'],ziwei:['.top','#zwBuildBirth'],daily:['.top','#profileCreator']};
+      const firstPaint={index:['.top','#qmSetup','#year'],bazi:['.top','#entryPanel','#birthYear'],liuyao:['.top','#question','#castTimePicker'],ziwei:['.top','#zwBuildBirth'],daily:['.top','#profileCreator']};
       for(const file of pages) await task(ctx,file+'-prejs-'+width,async p=>{
         const block=/\.js(?:\?|$)/;
         await p.route(block,r=>r.fulfill({status:200,contentType:'text/javascript',body:''}));
@@ -380,6 +392,7 @@ async function run() {
         localStorage.setItem('qimen_credential',token);
         localStorage.setItem('qimen_ai_transfer_consent_v1','{"ai":true,"diary":true}');
         localStorage.setItem('qimen_pending_order',JSON.stringify({ref:'edge-old-order',amount:6,started:Date.now()-700000}));
+        localStorage.setItem('qimen_guide_seen_v1','1');
       }
     },tokenA);
     const a=observe(await support.newPage()), b=observe(await support.newPage());
@@ -408,7 +421,7 @@ async function run() {
           right: Math.min(innerWidth, left + dialog.clientLeft + dialog.clientWidth),
           bottom: Math.min(innerHeight, top + dialog.clientTop + dialog.clientHeight),
         };
-        return Object.fromEntries(['support-close', 'support-pay'].map(id => {
+        return Object.fromEntries(['support-close', 'support-pay', 'support-close-x'].map(id => {
           const button = document.getElementById(id).getBoundingClientRect();
           return [id, Math.min(button.left - visible.left, button.top - visible.top,
             visible.right - button.right, visible.bottom - button.bottom)];
@@ -426,7 +439,8 @@ async function run() {
       assert.equal(switchPrompts,2);
       await b.close();
       quota404=true;
-      await a.locator('#support-close').click();
+      await a.locator('#support-close-x').click();
+      assert.equal(await a.locator('#support-dialog[open]').count(), 0);
       await openSupport(a);
       await a.locator('#support-quota-card').getByText('当前服务暂未提供余额查询。').waitFor();
       await screenshot(a,'support-1440-old-worker');

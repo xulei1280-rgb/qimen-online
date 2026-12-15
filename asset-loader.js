@@ -1,13 +1,13 @@
 (function (root) {
   'use strict';
   const assets = {
-    locations: ['china-locations.js?v=20261122.1', 'ChinaLocations'],
+    locations: ['china-locations.js?v=20261214.1', 'ChinaLocations'],
     lunar: ['vendor/iztro/2.5.8/iztro.min.js', 'iztro'],
     records: ['record-alpha-index.js?v=20261207.2', 'RecordAlphaIndex'],
     baziShenSha: ['bazi-shensha.js?v=20261122.1', 'BaziShenSha'],
     baziEngine: ['bazi-engine.js?v=luck-20261128.19', 'BaziEngine'],
     qimenBazi: ['qimen-birth-link.js?v=20261207.1', 'QimenBirthLink'],
-    baziVisuals: ['bazi-visuals.js?v=20261206.1', 'BaziVisuals'],
+    baziVisuals: ['bazi-visuals.js?v=20261215.3', 'BaziVisuals'],
     baziGlossary: ['bazi-glossary.js?v=20261210.2', 'BaziGlossary'],
   };
   const pending = new Map();

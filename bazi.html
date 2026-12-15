@@ -4,10 +4,10 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes, maximum-scale=3.0">
 <title>八字四柱排盘 · 传统文化学习工具</title>
-<link rel="preload" as="style" href="assets/dist/bazi.bundle.css?v=20261212.11b">
+<link rel="preload" as="style" href="assets/dist/bazi.bundle.css?v=20261215.12">
 
 <style>
-#solarPreview{min-height:calc(2lh + 20px)}
+.solar-preview[hidden],.solar-preview:empty{display:none!important}
 :root{
   --bg:#f4f3ee;
   --card:#fff;
@@ -958,7 +958,7 @@ body.keyboard-input .result-area,body.keyboard-input .editor-panel{animation:non
 @media(max-width:375px){
 }
 </style>
-<link rel="stylesheet" href="assets/dist/bazi.bundle.css?v=20261212.11b">
+<link rel="stylesheet" href="assets/dist/bazi.bundle.css?v=20261215.12">
 
 <meta name="description" content="演示传统八字四柱排盘，查看格局与岁运条件，供传统文化学习参考。">
 <link rel="canonical" href="https://qimenbazi.cn/bazi.html">
@@ -1034,27 +1034,28 @@ body.keyboard-input .result-area,body.keyboard-input .editor-panel{animation:non
     <div class="options birth-time-options" role="group" aria-labelledby="timeBasisLabel">
       <div class="time-basis birth-basis">
         <span id="timeBasisLabel" class="options-label">时间校对：</span>
-        <span class="time-option"><label data-bz-plain><input id="useTrueSolar" type="radio" name="birthTimeBasis" checked onchange="refreshSolarPreview()"> 真太阳时</label><span id="trueSolarHelp"></span></span>
-        <label><input id="useBeijingTime" type="radio" name="birthTimeBasis" onchange="refreshSolarPreview()"> 北京时间</label>
+        <label><input id="useBeijingTime" type="radio" name="birthTimeBasis" checked onchange="refreshSolarPreview()"> 北京时间</label>
+        <span class="time-option"><label data-bz-plain><input id="useTrueSolar" type="radio" name="birthTimeBasis" onchange="refreshSolarPreview()"> 真太阳时</label><span id="trueSolarHelp"></span></span>
       </div>
       <span class="time-option"><label data-bz-plain><input id="useDaylightSaving" type="checkbox" onchange="refreshSolarPreview()"> 夏令时</label><span id="daylightSavingHelp"></span></span>
       <label class="option-save"><input id="autoSaveBuild" type="checkbox" checked> 排盘后保存</label>
     </div>
 
-    <div class="field" id="birthLocationField">
+    <div class="field" id="birthLocationField" hidden>
       <label>出生地址</label>
       <button id="birthLocationDisplay" class="display-field" type="button" aria-label="编辑出生地址" aria-controls="locationPanel" aria-expanded="false" aria-describedby="birthLocationError" onclick="toggleLocationPanel()">请选择出生地（省 / 市 / 县区）</button>
       <div id="locationPanel" class="editor-panel" hidden>
-        <input id="locationSearch" type="search" aria-label="搜索出生地址" placeholder="搜索省 / 市 / 县区，如长汀、温县" oninput="renderLocations()">
+        <div id="locationCascade"></div>
+        <input id="locationSearch" type="search" aria-label="搜索出生地址" placeholder="搜索省 / 市 / 县区，如北京、上海、成都" oninput="renderLocations()">
         <div id="locationList" class="location-list"></div>
-        <div class="local-note">输入省、市或县区名筛选，选择对应地点；查询仅在本机进行。</div>
+        <div class="local-note">可按省/市/县点选，或直接输入地名筛选；查询仅在本机进行。</div>
       </div>
       <p id="birthLocationError" class="birth-input-note birth-input-error" role="status"></p>
       <button id="birthRecentLocation" class="small-action birth-location-recent" type="button" hidden onclick="confirmRecentBirthLocation()"></button>
     </div>
 
-    <p class="birth-basis-note">各地天亮早晚不同，真太阳时会按出生地换算当地太阳时间，排盘更贴合实际；不确定出生地可选北京时间。</p>
-    <div id="solarPreview" class="solar-preview">请确认出生地后查看真太阳时，或改选北京时间。</div>
+    <p class="birth-basis-note">默认按北京时间即可直接排盘；若知道出生地，可切「真太阳时」按当地太阳位置校正。</p>
+    <div id="solarPreview" class="solar-preview" hidden></div>
     <button id="baziDraftRetry" type="button" class="small-action" hidden onclick="consumeZiweiBirthDraft()">重试带入紫微出生资料</button>
     <button id="btnBuild" class="build-btn" type="button" onclick="buildBazi()">开始排盘</button>
     </div><aside class="entry-guide" aria-label="排盘使用说明">
@@ -1080,7 +1081,7 @@ body.keyboard-input .result-area,body.keyboard-input .editor-panel{animation:non
   </section>
 
   <section id="resultArea" class="result-area" aria-label="命盘结果" tabindex="-1" hidden></section>
-  <footer class="page-footer"><span>四柱排盘 · 格局喜用 · 大运流年</span><span>记录只保存在当前浏览器。</span></footer>
+  <footer class="page-footer"><span>四柱排盘 · 格局喜用 · 大运流年</span><span>记录只保存在当前浏览器。<button type="button" class="guide-replay-link" data-guide-open>重看新手引导</button></span></footer>
 </main>
 
 <script>
@@ -1104,9 +1105,9 @@ body.keyboard-input .result-area,body.keyboard-input .editor-panel{animation:non
   });
 })();
 </script>
-<script src="assets/dist/shared-boot.bundle.js?v=20261212.11b"></script>
+<script src="assets/dist/shared-boot.bundle.js?v=20261215.12"></script>
 <script src="qimen.js"></script>
-<script src="assets/dist/shared-ui.bundle.js?v=20261212.11b" defer></script>
+<script src="assets/dist/shared-ui.bundle.js?v=20261215.12" defer></script>
 <script src="bazi-premium.js?v=20261108.6-standard-copy" defer></script>
 <script>
 var currentBazi=null;
@@ -1318,6 +1319,7 @@ function toggleLocationPanel(){
   baziLocationRequest++;
   if(!panel.hidden)renderLocations();
 }
+var baziLocationPicker=null;
 async function renderLocations(){
   var panel=document.getElementById('locationPanel'),list=document.getElementById('locationList');
   if(panel.hidden)return;
@@ -1328,6 +1330,18 @@ async function renderLocations(){
     catch(error){if(request===baziLocationRequest&&!panel.hidden)list.textContent='出生地搜索暂不可用，请重新打开或搜索。';return}
   }
   if(request!==baziLocationRequest||panel.hidden)return;
+  if(!baziLocationPicker&&data.createPicker){
+    baziLocationPicker=data.createPicker({
+      container:document.getElementById('locationCascade'),
+      ariaPrefix:'出生',
+      initialLocation:selectedLocation,
+      onSelect:function(place,meta){
+        selectLocationObject(place,Boolean(meta?.keepOpen));
+      }
+    });
+  } else if(baziLocationPicker){
+    baziLocationPicker.syncFromLocation(selectedLocation);
+  }
   var q=(document.getElementById('locationSearch').value||'').trim().toLowerCase();
   list.innerHTML=data.search(q).map(function(loc){
     return '<button type="button" class="location-option" onclick="selectLocation('+data.locations.indexOf(loc)+')"><strong>'+esc(loc.name)+'</strong><span>'+locationCoordText(loc)+'</span></button>';
@@ -1349,9 +1363,10 @@ function syncBirthLocation(message){
   var recent=selectedLocation?null:recentBirthLocation(),quick=document.getElementById('birthRecentLocation');
   quick.hidden=!recent;
   quick.textContent=recent?'使用上次地点：'+recent.name:'';
+  if(baziLocationPicker)baziLocationPicker.syncFromLocation(selectedLocation);
 }
-function selectLocation(index){
-  var location=confirmedBirthLocation(window.ChinaLocations?.locations[index]);
+function selectLocationObject(rawLoc,keepOpen){
+  var location=confirmedBirthLocation(rawLoc);
   if(!location)return;
   cancelBaziChartAction();
   baziLocationRequest++;
@@ -1360,11 +1375,16 @@ function selectLocation(index){
   baziBirthDraftFromZiwei=false;
   SharedBirthProfiles.rememberLocation(localStorage,location);
   syncBirthLocation();
-  document.getElementById('locationPanel').hidden=true;
-  var button=document.getElementById('birthLocationDisplay');
-  button.ariaExpanded='false';
+  if(!keepOpen){
+    document.getElementById('locationPanel').hidden=true;
+    var button=document.getElementById('birthLocationDisplay');
+    button.ariaExpanded='false';
+    button.focus();
+  }
   refreshSolarPreview();
-  button.focus();
+}
+function selectLocation(index){
+  selectLocationObject(window.ChinaLocations?.locations[index],false);
 }
 async function confirmRecentBirthLocation(){
   var request=++baziLocationRequest,quick=document.getElementById('birthRecentLocation');
@@ -1427,7 +1447,7 @@ function toggleBirthTimeUnknown(){
     daylight.checked=false;
   }else{
     hour.value=knownBirthClock?.hour??'';minute.value=knownBirthClock?.minute??'';
-    document.getElementById(knownBirthClock?.solar===false?'useBeijingTime':'useTrueSolar').checked=true;
+    document.getElementById(knownBirthClock?.solar===true?'useTrueSolar':'useBeijingTime').checked=true;
     daylight.checked=knownBirthClock?.daylight===true;
     knownBirthClock=null;
   }
@@ -1457,6 +1477,14 @@ function getUsedTime(){
   if(unknown)time.timeUnknown=true;
   return time;
 }
+function setSolarPreview(content,isHtml){
+  var preview=document.getElementById('solarPreview');
+  if(!preview)return;
+  var text=String(content||'');
+  if(isHtml)preview.innerHTML=text;
+  else preview.textContent=text;
+  preview.hidden=!text.trim();
+}
 function refreshSolarPreview(){
   var unknown=birthUnknownChecked(),enabled=!unknown&&document.getElementById('useTrueSolar').checked;
   var locationField=document.getElementById('birthLocationField');
@@ -1469,27 +1497,28 @@ function refreshSolarPreview(){
     if(document.getElementById('birthLocationError')?.textContent)syncBirthLocation();
   }
   if(!document.getElementById('birthYear'))return;
-  var option=document.getElementById('useDaylightSaving'),preview=document.getElementById('solarPreview'),status;
+  var option=document.getElementById('useDaylightSaving'),status;
   if(unknown){
     option.checked=false;option.disabled=true;
-    preview.textContent='本次试算采用北京时间 12:00，无需填写出生地点。';
+    setSolarPreview('本次试算采用北京时间 12:00，无需填写出生地点。',false);
     return;
   }
-  try{status=BirthTime.daylightStatus(getInputTime())}catch(error){option.disabled=true;preview.textContent=error.message;return}
+  try{status=BirthTime.daylightStatus(getInputTime())}catch(error){option.disabled=true;setSolarPreview(error.message,false);return}
   var cleared=option.checked&&!status.applicable;
   if(cleared)option.checked=false;
   option.disabled=!status.applicable;
   var note=cleared?'日期已离开适用时段，已取消夏令时。':BirthTime.hint(status);
   if(enabled&&!confirmedBirthLocation(selectedLocation)){
-    preview.innerHTML=(note?esc(note)+'<br>':'')+'请确认出生地后查看真太阳时，或改选北京时间。';
+    setSolarPreview(note?esc(note):'',true);
     return;
   }
   try{
     var data=getUsedTime();
-    preview.innerHTML=(note?esc(note)+'<br>':'')+(data.daylightSaving?'夏令时已校正 −1小时；标准北京时间：'+formatTime(data.standard)+'<br>':'')+(data.enabled
+    var body=(note?esc(note)+'<br>':'')+(data.daylightSaving?'夏令时已校正 −1小时；标准北京时间：'+formatTime(data.standard)+'<br>':'')+(data.enabled
       ? '真太阳时：<strong>'+formatTime(data.used)+'</strong><br>'+formatSolarCorrection(data)+'<br>地址经纬：'+locationCoordText(data.location)
-      : data.daylightSaving?'排盘时间：<strong>'+formatTime(data.used)+'</strong>':'按输入的北京时间排盘');
-  }catch(error){preview.textContent=error.message}
+      : data.daylightSaving?'排盘时间：<strong>'+formatTime(data.used)+'</strong>':'');
+    setSolarPreview(body.replace(/<br>$/,''),true);
+  }catch(error){setSolarPreview(error.message,false)}
 }
 function resetBaziFormToNow(){
   cancelBaziChartAction();
@@ -1503,7 +1532,7 @@ function resetBaziFormToNow(){
   selectedLocation=null;
   knownBirthClock=null;
   document.getElementById('birthTimeUnknown').checked=false;
-  document.getElementById('useTrueSolar').checked=true;
+  document.getElementById('useBeijingTime').checked=true;
   document.getElementById('useDaylightSaving').checked=false;
   document.getElementById('locationPanel').hidden=true;
   document.getElementById('birthLocationDisplay').ariaExpanded='false';
@@ -1526,7 +1555,7 @@ function fillBaziFormFromData(data){
   selectedLocation=confirmedBirthLocation(time.location);
   knownBirthClock=null;
   document.getElementById('birthTimeUnknown').checked=unknown;
-  document.getElementById(unknown||time.enabled===false?'useBeijingTime':'useTrueSolar').checked=true;
+  document.getElementById(!unknown&&time.enabled===true?'useTrueSolar':'useBeijingTime').checked=true;
   document.getElementById('useDaylightSaving').checked=!unknown&&!!time.daylightSaving;
   document.getElementById('locationPanel').hidden=true;
   document.getElementById('birthLocationDisplay').ariaExpanded='false';
@@ -1705,7 +1734,7 @@ function waitForBaziChart(needsLunar,resume){
     if(request!==baziBirthRequest)return false;
     setBaziChartWaiting(false);
     if(history)showBaziRecordStatus('排盘资源暂不可用，请重试。',true);
-    else document.getElementById('solarPreview').textContent='排盘资源暂不可用，请重试。';
+    else setSolarPreview('排盘资源暂不可用，请重试。',false);
     return false;
   });
 }
@@ -1771,18 +1800,19 @@ function newBaziChart(){
   document.getElementById('homeTabs').scrollIntoView({block:'start'});
 }
 async function prepareBaziLunar(){
-  var request=++baziBirthRequest,preview=document.getElementById('solarPreview');
+  var request=++baziBirthRequest;
   showBaziRecordStatus('正在准备农历换算…',false);
-  preview.textContent='正在准备农历换算…';
+  setSolarPreview('正在准备农历换算…',false);
   try{
     await AssetLoader.load('lunar');
     if(request!==baziBirthRequest)return false;
     showBaziRecordStatus('',false);
+    refreshSolarPreview();
     return true;
   }catch(error){
     if(request===baziBirthRequest){
       showBaziRecordStatus('农历换算暂不可用，请重试。',true);
-      preview.textContent='农历换算暂不可用，请重试。';
+      setSolarPreview('农历换算暂不可用，请重试。',false);
     }
     return false;
   }
@@ -1805,7 +1835,7 @@ async function consumeZiweiBirthDraft(){
       input:solar,calendarType:draft.calendarType,sourceDate:draft.sourceDate,timeUnknown:true,enabled:false
     }});
     baziBirthDraftFromZiwei=true;
-  }catch(error){retry.hidden=!draft;document.getElementById('solarPreview').textContent='无法带入紫微出生资料，请核对后重试。'}
+  }catch(error){retry.hidden=!draft;setSolarPreview('无法带入紫微出生资料，请核对后重试。',false)}
 }
 function loadZiweiBirthProfile(sourceId){
   var profile=SharedBirthProfiles.incoming(localStorage,'bazi').find(function(item){return item.sourceId===sourceId});
@@ -5148,6 +5178,6 @@ setupBaziRecordMigration();
 document.getElementById('trueSolarHelp').innerHTML=helpPopover('true-solar','真太阳时说明','真太阳时怎么换算？','<p>同一时刻，北京、成都和乌鲁木齐的太阳位置并不一样。真太阳时按出生地的经度和当天太阳的快慢换算。不确定出生地时，可以用北京时间排盘。</p>');
 if(typeof BirthTime!=='undefined')document.getElementById('daylightSavingHelp').innerHTML=helpPopover('daylight-saving','夏令时适用时间说明','哪些出生时间需要校正夏令时？',BirthTime.helpHtml);
 </script>
-<script src="assets/dist/site-service.bundle.js?v=20261212.11b" defer></script>
+<script src="assets/dist/site-service.bundle.js?v=20261215.12" defer></script>
 </body>
 </html>

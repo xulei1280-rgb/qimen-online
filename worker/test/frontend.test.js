@@ -125,6 +125,34 @@ test('桌面选择金额后生成同订单二维码和后备链接，5秒轮询�
   assert.equal(p.nodes.get('support-success-dialog').open, false);
   assert.deepEqual(p.analytics, ['点击打赏', '打赏建单成功', '点击打赏', '打赏到账']);
 });
+
+test('三个弹窗均提供右上角关闭按钮、合理焦点与底部留白，桌面也同步遮挡状态', () => {
+  const p = page({ request: async () => ({ ok: true }) });
+  p.nodes.get('feedback-open').onclick();
+  assert.equal(p.nodes.get('feedback-dialog').open, true);
+  assert.equal(p.nodes.get('feedback-title').focused, true);
+  p.nodes.get('feedback-close-x').onclick();
+  assert.equal(p.nodes.get('feedback-dialog').open, false);
+  p.nodes.get('support-open').onclick();
+  assert.equal(p.nodes.get('support-dialog').open, true);
+  p.nodes.get('support-close-x').onclick();
+  assert.equal(p.nodes.get('support-dialog').open, false);
+  p.nodes.get('support-success-dialog').showModal();
+  assert.equal(p.nodes.get('support-success-dialog').open, true);
+  p.nodes.get('support-success-close-x').onclick();
+  assert.equal(p.nodes.get('support-success-dialog').open, false);
+  const css = p.document.head.children[0].textContent;
+  assert.match(css, /footer\.site-notice\s*\{\s*padding-bottom:\s*136px/);
+  let overlayOpen = true;
+  p.document.querySelector = sel => sel === '#yearWheelOverlay:not([hidden])' && overlayOpen ? { getClientRects: () => [1] } : null;
+  p.context.innerWidth = 390; p.events.get('resize')();
+  assert.equal(p.nodes.get('service-drawer').classList.contains('service-obstructed'), true);
+  p.context.innerWidth = 1440; p.events.get('resize')();
+  assert.equal(p.nodes.get('service-drawer').classList.contains('service-obstructed'), true);
+  overlayOpen = false;
+  p.events.get('resize')();
+  assert.equal(p.nodes.get('service-drawer').classList.contains('service-obstructed'), false);
+});
 test('手机付款窗口/返回焦点触发；保存的关联号可在重载后继续查询', async () => {
   const stored = new Map();
   const p = page({ mobile: true, stored, request: async path => path === '/api/order' ? { ref: 'a'.repeat(64), url: 'https://afdian.com/order/create?custom_order_id=test' } : { status: 'pending' } });
